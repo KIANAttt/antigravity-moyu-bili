@@ -1,0 +1,484 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
+import { Storage } from './storage.mjs';
+import { BiliClient } from './bili.mjs';
+import { MediaProxy } from './proxy.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_URI = 'ui://build-logs/app.html';
+const APP_MIME = 'text/html;profile=mcp-app';
+
+function resolveAppHtmlPath() {
+  const fromEnv = process.env.BUILD_LOGS_APP_HTML;
+  if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
+  const adjacent = path.resolve(__dirname, 'app.html');
+  if (fs.existsSync(adjacent)) return adjacent;
+  return path.resolve(__dirname, '..', 'dist', 'app.html');
+}
+
+const storage = new Storage(process.argv.slice(2));
+const bili = new BiliClient(storage);
+const proxy = new MediaProxy();
+
+function getUiMeta() {
+  return {
+    ui: {
+      prefersBorder: false,
+      csp: {
+        resourceDomains: [proxy.origin],
+        connectDomains: [proxy.origin],
+        frameDomains: ['https://player.bilibili.com'],
+      },
+    },
+  };
+}
+
+const TOOLS = [
+  {
+    name: 'open_build_logs',
+    title: 'Build Logs',
+    description:
+      'Open the Build Logs side-pane stealth Bilibili viewer, optionally searching a query, playing a BV/av/URL video, or opening a tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional search keyword or URL/BV id' },
+        bvid: { type: 'string', description: 'Optional BV id, av id, or bilibili URL to play' },
+        tab: {
+          type: 'string',
+          enum: ['search', 'feed', 'toview', 'fav', 'history'],
+          description: 'Optional initial tab to open',
+        },
+      },
+      additionalProperties: false,
+    },
+    _meta: {
+      ui: { resourceUri: APP_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [{ type: 'aux_pane', title: 'Build Logs' }],
+      },
+    },
+  },
+  {
+    name: 'app_get_state',
+    title: 'Get Build Logs State',
+    description: 'Return current auth status, stealth settings, and playback history.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_save_settings',
+    title: 'Save Stealth Settings',
+    description: 'Persist stealth display and playback settings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        opacity: { type: 'number' },
+        brightness: { type: 'number' },
+        saturation: { type: 'number' },
+        playerHeight: { type: 'number' },
+        audioOnly: { type: 'boolean' },
+        autoHideOnLeave: { type: 'boolean' },
+        preferQuality: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_search',
+    title: 'Search Videos or Resolve ID',
+    description: 'Search Bilibili videos by keyword or parse a BV/av/URL directly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        page: { type: 'number' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_resolve_video',
+    title: 'Resolve Video Streams',
+    description: 'Resolve video info and local proxy stream URLs for a Bilibili video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bvid: { type: 'string' },
+        cid: { type: 'number' },
+        qn: { type: 'number' },
+        preferDash: { type: 'boolean' },
+      },
+      required: ['bvid'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_save_progress',
+    title: 'Save Playback Progress',
+    description: 'Save resume timestamp for a video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bvid: { type: 'string' },
+        cid: { type: 'number' },
+        time: { type: 'number' },
+        duration: { type: 'number' },
+      },
+      required: ['bvid', 'time'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_qr_generate',
+    title: 'Generate Login QR Code',
+    description: 'Generate a Bilibili QR login code.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_qr_poll',
+    title: 'Poll Login QR Code',
+    description: 'Poll Bilibili QR login status and persist cookies on success.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        qrcodeKey: { type: 'string' },
+      },
+      required: ['qrcodeKey'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_logout',
+    title: 'Logout Bilibili Account',
+    description: 'Clear saved Bilibili authentication cookies.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_get_dynamic',
+    title: 'Get Dynamic Video Feed',
+    description: 'Fetch followed uploaders recent video feed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        offset: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_get_toview',
+    title: 'Get Watch Later Queue',
+    description: 'Fetch Bilibili watch later list.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_get_fav_folders',
+    title: 'Get Favorite Folders',
+    description: 'Fetch created Bilibili favorite folders.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_get_fav_items',
+    title: 'Get Favorite Folder Items',
+    description: 'Fetch videos in a Bilibili favorite folder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mediaId: { type: 'number' },
+        page: { type: 'number' },
+      },
+      required: ['mediaId'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+];
+
+async function resolveVideoPayload({ bvid, cid, qn, preferDash }) {
+  const target = (await bili.parseVideoInput(bvid)) || { bvid };
+  const info = await bili.getVideoInfo(target);
+  const chosenCid = Number(cid || info.cid || info.pages[0]?.cid);
+  const chosenQn = Number(qn || storage.getSettings().preferQuality || 64);
+  const useDash = Boolean(preferDash) || chosenQn >= 80;
+  const rawPlay = await bili.getPlayUrl(info.bvid, chosenCid, chosenQn, useDash);
+
+  const videoUrl = proxy.registerStream(rawPlay.videoUrls);
+  const audioUrl =
+    rawPlay.mode === 'dash' && rawPlay.audioUrls.length > 0
+      ? proxy.registerStream(rawPlay.audioUrls)
+      : '';
+
+  const prev = storage.getHistory().find((h) => h.bvid === info.bvid);
+  const resumeTime =
+    prev && prev.cid === chosenCid && prev.progress > 5 && prev.progress < info.duration - 5
+      ? prev.progress
+      : 0;
+
+  const activePage = info.pages.find((p) => p.cid === chosenCid);
+  const history = storage.recordHistory({
+    bvid: info.bvid,
+    cid: chosenCid,
+    title: info.title,
+    owner: info.owner,
+    duration: activePage?.duration || info.duration,
+    durationText: activePage?.durationText || info.durationText,
+    progress: resumeTime,
+  });
+
+  return {
+    info,
+    cid: chosenCid,
+    resumeTime,
+    history,
+    play: {
+      mode: rawPlay.mode,
+      videoUrl,
+      audioUrl,
+      quality: rawPlay.quality,
+      acceptQuality: rawPlay.acceptQuality,
+      acceptDescription: rawPlay.acceptDescription,
+      iframeUrl: rawPlay.iframeUrl,
+    },
+  };
+}
+
+async function handleSearch(query, page = 1) {
+  const q = String(query || '').trim();
+  if (!q) return { items: [], page: 1, hasMore: false, directVideo: null };
+  const parsed = await bili.parseVideoInput(q);
+  if (parsed) {
+    const info = await bili.getVideoInfo(parsed);
+    const item = {
+      bvid: info.bvid,
+      aid: info.aid,
+      title: info.title,
+      owner: info.owner,
+      durationText: info.durationText,
+      duration: info.duration,
+    };
+    return { items: [item], page: 1, hasMore: false, directVideo: info };
+  }
+  const res = await bili.searchVideos(q, page);
+  return { ...res, directVideo: null };
+}
+
+function okResult(text, structuredContent) {
+  return {
+    content: [{ type: 'text', text }],
+    structuredContent,
+  };
+}
+
+function errResult(message) {
+  return {
+    isError: true,
+    content: [{ type: 'text', text: message }],
+    structuredContent: { error: message },
+  };
+}
+
+const server = new Server(
+  { name: 'build-logs-mcp', version: '0.1.0' },
+  { capabilities: { tools: {}, resources: {} } },
+);
+
+server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+  resources: [
+    {
+      uri: APP_URI,
+      name: 'Build Logs App',
+      description: 'Stealth Build Logs side-pane UI',
+      mimeType: APP_MIME,
+      _meta: getUiMeta(),
+    },
+  ],
+}));
+
+server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  if (request.params.uri !== APP_URI) {
+    throw new Error(`Unknown resource: ${request.params.uri}`);
+  }
+  const htmlPath = resolveAppHtmlPath();
+  if (!fs.existsSync(htmlPath)) {
+    throw new Error(`UI bundle missing at ${htmlPath}`);
+  }
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  return {
+    contents: [
+      {
+        uri: APP_URI,
+        mimeType: APP_MIME,
+        text: html,
+        _meta: getUiMeta(),
+      },
+    ],
+  };
+});
+
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: TOOLS,
+}));
+
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const { name, arguments: args = {} } = request.params;
+  try {
+    switch (name) {
+      case 'open_build_logs': {
+        const auth = bili.getAuthStatus();
+        const settings = storage.getSettings();
+        const history = storage.getHistory();
+        const payload = {
+          auth,
+          settings,
+          history,
+          tab: args.tab || (args.query || args.bvid ? 'search' : 'history'),
+          query: args.query || '',
+          initialSearch: null,
+          initialVideo: null,
+          initError: '',
+        };
+        if (args.bvid) {
+          try {
+            payload.initialVideo = await resolveVideoPayload({ bvid: args.bvid });
+            payload.history = payload.initialVideo.history;
+          } catch (err) {
+            payload.initError = err?.message || 'Failed to load video';
+          }
+        } else if (args.query) {
+          try {
+            payload.initialSearch = await handleSearch(args.query, 1);
+            if (payload.initialSearch.directVideo) {
+              payload.initialVideo = await resolveVideoPayload({
+                bvid: payload.initialSearch.directVideo.bvid,
+              });
+              payload.history = payload.initialVideo.history;
+            }
+          } catch (err) {
+            payload.initError = err?.message || 'Search failed';
+          }
+        }
+        return okResult(
+          payload.initialVideo
+            ? `Build Logs ready: ${payload.initialVideo.info.title} (${payload.initialVideo.info.bvid})`
+            : 'Build Logs ready.',
+          payload,
+        );
+      }
+
+      case 'app_get_state': {
+        return okResult('state', {
+          auth: bili.getAuthStatus(),
+          settings: storage.getSettings(),
+          history: storage.getHistory(),
+        });
+      }
+
+      case 'app_save_settings': {
+        const settings = storage.saveSettings(args || {});
+        return okResult('settings saved', { settings });
+      }
+
+      case 'app_search': {
+        const res = await handleSearch(args.query, args.page || 1);
+        return okResult(`found ${res.items.length} items`, res);
+      }
+
+      case 'app_resolve_video': {
+        const resolved = await resolveVideoPayload(args);
+        return okResult(`resolved ${resolved.info.bvid}`, resolved);
+      }
+
+      case 'app_save_progress': {
+        const updated = storage.updateProgress(args.bvid, args.cid, args.time, args.duration);
+        return okResult('progress saved', { updated, history: storage.getHistory() });
+      }
+
+      case 'app_qr_generate': {
+        const qr = await bili.generateQrCode();
+        return okResult('qr generated', qr);
+      }
+
+      case 'app_qr_poll': {
+        const status = await bili.pollQrCode(args.qrcodeKey);
+        return okResult(status.status, {
+          ...status,
+          auth: bili.getAuthStatus(),
+        });
+      }
+
+      case 'app_logout': {
+        storage.clearAuth();
+        return okResult('logged out', { auth: bili.getAuthStatus() });
+      }
+
+      case 'app_get_dynamic': {
+        const feed = await bili.getDynamicFeed(args.offset || '');
+        return okResult(`feed ${feed.items.length}`, feed);
+      }
+
+      case 'app_get_toview': {
+        const queue = await bili.getWatchLater();
+        return okResult(`queue ${queue.items.length}`, queue);
+      }
+
+      case 'app_get_fav_folders': {
+        const folders = await bili.getFavFolders();
+        return okResult(`folders ${folders.folders.length}`, folders);
+      }
+
+      case 'app_get_fav_items': {
+        const items = await bili.getFavItems(args.mediaId, args.page || 1);
+        return okResult(`fav items ${items.items.length}`, items);
+      }
+
+      default:
+        return errResult(`Unknown tool: ${name}`);
+    }
+  } catch (err) {
+    return errResult(err?.message || String(err));
+  }
+});
+
+async function main() {
+  await proxy.start();
+  console.error(`[build-logs] media proxy listening on ${proxy.origin}`);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error('[build-logs] MCP stdio server connected');
+}
+
+process.on('SIGINT', async () => {
+  await proxy.stop();
+  process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+  await proxy.stop();
+  process.exit(0);
+});
+
+main().catch((err) => {
+  console.error('[build-logs] fatal startup error:', err);
+  process.exit(1);
+});

@@ -1,0 +1,18 @@
+{
+  "name": "build-logs",
+  "displayName": "Build Logs",
+  "version": "0.1.0",
+  "description": "Compact dark-themed build log and stealth Bilibili media monitor in the side pane with instant log disguise.",
+  "author": {
+    "name": "KIANAttt",
+    "url": "https://github.com/KIANAttt"
+  },
+  "homepage": "https://github.com/KIANAttt/antigravity-moyu-bili",
+  "repository": "https://github.com/KIANAttt/antigravity-moyu-bili",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Build Logs 面板",
+    "在 Build Logs 里搜索一下最新的科技评测",
+    "用 Build Logs 打开 BV1xx411c7mD"
+  ]
+}

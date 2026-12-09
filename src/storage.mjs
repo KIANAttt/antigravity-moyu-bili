@@ -1,0 +1,158 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export const DEFAULT_SETTINGS = {
+  opacity: 0.92,
+  brightness: 0.65,
+  saturation: 0.25,
+  playerHeight: 185,
+  audioOnly: false,
+  autoHideOnLeave: false,
+  preferQuality: 64,
+};
+
+function resolveDataDir(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--data-dir=')) {
+      const val = arg.slice('--data-dir='.length).trim();
+      if (val && !val.includes('${PLUGIN_DATA}')) return path.resolve(val);
+    } else if (arg === '--data-dir' && argv[i + 1]) {
+      const val = argv[i + 1].trim();
+      if (val && !val.includes('${PLUGIN_DATA}')) return path.resolve(val);
+    }
+  }
+  return path.resolve(__dirname, '..', '.data');
+}
+
+export class Storage {
+  constructor(argv = process.argv.slice(2)) {
+    this.dataDir = resolveDataDir(argv);
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    this.sessionFile = path.join(this.dataDir, 'session.json');
+    this.settingsFile = path.join(this.dataDir, 'settings.json');
+    this.historyFile = path.join(this.dataDir, 'history.json');
+  }
+
+  readJson(filePath, fallback) {
+    try {
+      if (!fs.existsSync(filePath)) return fallback;
+      const raw = fs.readFileSync(filePath, 'utf8');
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+
+  writeJsonAtomic(filePath, data) {
+    const tmp = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+  }
+
+  getSession() {
+    const s = this.readJson(this.sessionFile, {});
+    return {
+      cookies: s.cookies && typeof s.cookies === 'object' ? s.cookies : {},
+      uname: s.uname || '',
+      mid: s.mid || 0,
+      buvid3: s.buvid3 || '',
+      buvid4: s.buvid4 || '',
+    };
+  }
+
+  saveSession(patch) {
+    const next = { ...this.getSession(), ...patch };
+    this.writeJsonAtomic(this.sessionFile, next);
+    return next;
+  }
+
+  clearAuth() {
+    const current = this.getSession();
+    const next = {
+      cookies: {},
+      uname: '',
+      mid: 0,
+      buvid3: current.buvid3 || '',
+      buvid4: current.buvid4 || '',
+    };
+    this.writeJsonAtomic(this.sessionFile, next);
+    return next;
+  }
+
+  getSettings() {
+    const saved = this.readJson(this.settingsFile, {});
+    return { ...DEFAULT_SETTINGS, ...saved };
+  }
+
+  saveSettings(patch) {
+    const merged = { ...this.getSettings(), ...patch };
+    const sanitized = {
+      opacity: clampNumber(merged.opacity, 0.15, 1, DEFAULT_SETTINGS.opacity),
+      brightness: clampNumber(merged.brightness, 0.15, 1.2, DEFAULT_SETTINGS.brightness),
+      saturation: clampNumber(merged.saturation, 0, 1.2, DEFAULT_SETTINGS.saturation),
+      playerHeight: Math.round(clampNumber(merged.playerHeight, 120, 420, DEFAULT_SETTINGS.playerHeight)),
+      audioOnly: Boolean(merged.audioOnly),
+      autoHideOnLeave: Boolean(merged.autoHideOnLeave),
+      preferQuality: [32, 64, 80].includes(Number(merged.preferQuality))
+        ? Number(merged.preferQuality)
+        : DEFAULT_SETTINGS.preferQuality,
+    };
+    this.writeJsonAtomic(this.settingsFile, sanitized);
+    return sanitized;
+  }
+
+  getHistory() {
+    const list = this.readJson(this.historyFile, []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  recordHistory(item) {
+    if (!item?.bvid) return this.getHistory();
+    const list = this.getHistory().filter((x) => x.bvid !== item.bvid);
+    const prev = this.getHistory().find((x) => x.bvid === item.bvid);
+    const entry = {
+      bvid: item.bvid,
+      cid: item.cid || prev?.cid || 0,
+      title: item.title || prev?.title || item.bvid,
+      owner: item.owner || prev?.owner || '',
+      duration: Number(item.duration || prev?.duration || 0),
+      durationText: item.durationText || prev?.durationText || '',
+      progress: Number(item.progress ?? prev?.progress ?? 0),
+      updatedAt: Date.now(),
+    };
+    const next = [entry, ...list].slice(0, 60);
+    this.writeJsonAtomic(this.historyFile, next);
+    return next;
+  }
+
+  updateProgress(bvid, cid, time, duration) {
+    if (!bvid) return null;
+    const list = this.getHistory();
+    const idx = list.findIndex((x) => x.bvid === bvid);
+    const progress = Math.max(0, Math.floor(Number(time) || 0));
+    const dur = Math.max(0, Math.floor(Number(duration) || 0));
+    if (idx >= 0) {
+      list[idx] = {
+        ...list[idx],
+        cid: cid || list[idx].cid,
+        progress,
+        duration: dur || list[idx].duration,
+        updatedAt: Date.now(),
+      };
+      this.writeJsonAtomic(this.historyFile, list);
+      return list[idx];
+    }
+    return null;
+  }
+}
+
+function clampNumber(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}

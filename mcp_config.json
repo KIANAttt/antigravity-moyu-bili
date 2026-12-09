@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "build-logs-mcp": {
+      "command": "node",
+      "type": "stdio",
+      "args": [
+        "${PLUGIN_ROOT}/dist/server.mjs",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}
