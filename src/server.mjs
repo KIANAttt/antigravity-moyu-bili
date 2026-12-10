@@ -53,9 +53,10 @@ const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Optional search keyword or URL/BV id' },
         bvid: { type: 'string', description: 'Optional BV id, av id, or bilibili URL to play' },
+        mid: { type: 'number', description: 'Optional uploader UID to open in channel view' },
         tab: {
           type: 'string',
-          enum: ['search', 'feed', 'toview', 'fav', 'history'],
+          enum: ['search', 'feed', 'toview', 'fav', 'channel', 'subs', 'history'],
           description: 'Optional initial tab to open',
         },
       },
@@ -89,6 +90,11 @@ const TOOLS = [
         audioOnly: { type: 'boolean' },
         autoHideOnLeave: { type: 'boolean' },
         preferQuality: { type: 'number' },
+        subtitleMode: { type: 'string', enum: ['bar', 'overlay', 'off'] },
+        subtitleFontSize: { type: 'number' },
+        autoNext: { type: 'boolean' },
+        volume: { type: 'number' },
+        muted: { type: 'boolean' },
       },
       additionalProperties: false,
     },
@@ -213,6 +219,39 @@ const TOOLS = [
     },
     _meta: { ui: { visibility: ['app'] } },
   },
+  {
+    name: 'app_get_space_videos',
+    title: 'Get Uploader Channel Videos',
+    description: 'Fetch uploader profile info and submitted videos.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mid: { type: 'number' },
+        page: { type: 'number' },
+        order: { type: 'string', enum: ['pubdate', 'click', 'stow'] },
+        keyword: { type: 'string' },
+      },
+      required: ['mid'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_get_subtitles',
+    title: 'Get Video Subtitles',
+    description: 'Fetch official Bilibili CC or AI subtitle tracks and cues.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bvid: { type: 'string' },
+        cid: { type: 'number' },
+        lan: { type: 'string' },
+      },
+      required: ['bvid', 'cid'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
 ];
 
 async function resolveVideoPayload({ bvid, cid, qn, preferDash }) {
@@ -239,6 +278,7 @@ async function resolveVideoPayload({ bvid, cid, qn, preferDash }) {
   const history = storage.recordHistory({
     bvid: info.bvid,
     cid: chosenCid,
+    mid: info.mid,
     title: info.title,
     owner: info.owner,
     duration: activePage?.duration || info.duration,
@@ -265,22 +305,27 @@ async function resolveVideoPayload({ bvid, cid, qn, preferDash }) {
 
 async function handleSearch(query, page = 1) {
   const q = String(query || '').trim();
-  if (!q) return { items: [], page: 1, hasMore: false, directVideo: null };
+  if (!q) return { items: [], page: 1, hasMore: false, directVideo: null, spaceMid: 0 };
+  const spaceTarget = bili.parseSpaceInput(q);
+  if (spaceTarget) {
+    return { items: [], page: 1, hasMore: false, directVideo: null, spaceMid: spaceTarget.mid };
+  }
   const parsed = await bili.parseVideoInput(q);
   if (parsed) {
     const info = await bili.getVideoInfo(parsed);
     const item = {
       bvid: info.bvid,
       aid: info.aid,
+      mid: info.mid,
       title: info.title,
       owner: info.owner,
       durationText: info.durationText,
       duration: info.duration,
     };
-    return { items: [item], page: 1, hasMore: false, directVideo: info };
+    return { items: [item], page: 1, hasMore: false, directVideo: info, spaceMid: 0 };
   }
   const res = await bili.searchVideos(q, page);
-  return { ...res, directVideo: null };
+  return { ...res, directVideo: null, spaceMid: 0 };
 }
 
 function okResult(text, structuredContent) {
@@ -352,8 +397,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           auth,
           settings,
           history,
-          tab: args.tab || (args.query || args.bvid ? 'search' : 'history'),
+          tab:
+            args.tab ||
+            (args.mid ? 'channel' : args.query || args.bvid ? 'search' : 'history'),
           query: args.query || '',
+          channelMid: Number(args.mid || 0),
           initialSearch: null,
           initialVideo: null,
           initError: '',
@@ -368,7 +416,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         } else if (args.query) {
           try {
             payload.initialSearch = await handleSearch(args.query, 1);
-            if (payload.initialSearch.directVideo) {
+            if (payload.initialSearch.spaceMid) {
+              payload.channelMid = payload.initialSearch.spaceMid;
+              payload.tab = 'channel';
+            } else if (payload.initialSearch.directVideo) {
               payload.initialVideo = await resolveVideoPayload({
                 bvid: payload.initialSearch.directVideo.bvid,
               });
@@ -450,6 +501,41 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'app_get_fav_items': {
         const items = await bili.getFavItems(args.mediaId, args.page || 1);
         return okResult(`fav items ${items.items.length}`, items);
+      }
+
+      case 'app_get_space_videos': {
+        const page = Math.max(1, Number(args.page) || 1);
+        const spaceVideos = await bili.getSpaceVideos(args.mid, {
+          page,
+          order: args.order || 'pubdate',
+          keyword: args.keyword || '',
+        });
+        let channelInfo = { mid: Number(args.mid), name: '', fans: 0, archiveCount: 0 };
+        if (page === 1 && !spaceVideos.items[0]?.owner) {
+          try {
+            channelInfo = await bili.getSpaceInfo(args.mid);
+          } catch {
+            // profile lookup is non-fatal
+          }
+        }
+        const name = channelInfo.name || spaceVideos.items[0]?.owner || `uid:${args.mid}`;
+        const items = spaceVideos.items.map((it) => (it.owner ? it : { ...it, owner: name }));
+        return okResult(`channel ${items.length}`, {
+          channel: {
+            mid: Number(args.mid),
+            name,
+            fans: channelInfo.fans,
+            total: spaceVideos.total,
+          },
+          items,
+          page: spaceVideos.page,
+          hasMore: spaceVideos.hasMore,
+        });
+      }
+
+      case 'app_get_subtitles': {
+        const subs = await bili.getSubtitles(args.bvid, args.cid, args.lan || '');
+        return okResult(`subtitles ${subs.cues.length}`, subs);
       }
 
       default:

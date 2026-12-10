@@ -10,6 +10,8 @@ interface AuthState {
   mid: number;
 }
 
+type SubtitleMode = 'bar' | 'overlay' | 'off';
+
 interface StealthSettings {
   opacity: number;
   brightness: number;
@@ -18,12 +20,18 @@ interface StealthSettings {
   audioOnly: boolean;
   autoHideOnLeave: boolean;
   preferQuality: number;
+  subtitleMode: SubtitleMode;
+  subtitleFontSize: number;
+  autoNext: boolean;
+  volume: number;
+  muted: boolean;
 }
 
 interface VideoListItem {
   bvid: string;
   aid?: number;
   cid?: number;
+  mid?: number;
   title: string;
   owner: string;
   durationText: string;
@@ -44,6 +52,7 @@ interface ResolvedVideo {
     bvid: string;
     aid: number;
     cid: number;
+    mid: number;
     title: string;
     owner: string;
     duration: number;
@@ -64,7 +73,19 @@ interface ResolvedVideo {
   };
 }
 
-type TabKey = 'search' | 'feed' | 'toview' | 'fav' | 'history';
+interface SubtitleTrack {
+  lan: string;
+  lanDoc: string;
+}
+
+interface SubtitleCue {
+  from: number;
+  to: number;
+  content: string;
+}
+
+type TabKey = 'search' | 'feed' | 'toview' | 'fav' | 'channel' | 'subs' | 'history';
+type ChannelOrder = 'pubdate' | 'click' | 'stow';
 
 const FAKE_TICKER_LINES = [
   ['[vite]', 'hmr update /src/runtime/scheduler.ts (14ms)'],
@@ -103,6 +124,11 @@ const state = {
     audioOnly: false,
     autoHideOnLeave: false,
     preferQuality: 64,
+    subtitleMode: 'bar',
+    subtitleFontSize: 12,
+    autoNext: false,
+    volume: 0.35,
+    muted: false,
   } as StealthSettings,
   tab: 'history' as TabKey,
   bossMode: false,
@@ -120,17 +146,34 @@ const state = {
   favItems: [] as VideoListItem[],
   favPage: 1,
   favHasMore: false,
+  chanMid: 0,
+  chanName: '',
+  chanTotal: 0,
+  chanOrder: 'pubdate' as ChannelOrder,
+  chanKeyword: '',
+  chanPage: 1,
+  chanHasMore: false,
+  chanItems: [] as VideoListItem[],
   historyItems: [] as VideoListItem[],
+  playQueue: [] as VideoListItem[],
+  playQueueSource: 'history' as TabKey,
   current: null as ResolvedVideo | null,
-  statusText: 'idle · Esc/double-click panic',
+  subTracks: [] as SubtitleTrack[],
+  subActiveLan: '',
+  subCues: [] as SubtitleCue[],
+  subActiveIdx: -1,
+  subFollow: true,
+  subLoading: false,
+  subReqSeq: 0,
+  statusText: 'idle · Esc panic',
   statusError: false,
   qrKey: '',
   qrPollTimer: 0 as number,
   lastProgressSaveAt: 0,
+  volumeSaveTimer: 0 as number,
   tickerIndex: 0,
 };
 
-// DOM references
 const rootEl = document.getElementById('app')!;
 rootEl.innerHTML = `
   <div class="app-shell" id="shell">
@@ -140,10 +183,13 @@ rootEl.innerHTML = `
         <button class="tab-btn" data-tab="feed">FEED</button>
         <button class="tab-btn" data-tab="toview">QUEUE</button>
         <button class="tab-btn" data-tab="fav">SAVED</button>
+        <button class="tab-btn" data-tab="channel">CHAN</button>
+        <button class="tab-btn" data-tab="subs">SUBS</button>
         <button class="tab-btn active" data-tab="history">HIST</button>
       </div>
       <div class="top-actions">
         <button class="pill-btn" id="btn-auth" title="Account / QR Login">[guest]</button>
+        <button class="pill-btn" id="btn-cc" title="Cycle Subtitle Mode (C)">[cc:bar]</button>
         <button class="pill-btn" id="btn-audio" title="Audio-Only Mode (A)">[audio]</button>
         <button class="pill-btn" id="btn-cfg" title="Stealth Settings">[cfg]</button>
         <button class="pill-btn panic" id="btn-boss" title="Boss Key (Esc / \`)">[ESC]</button>
@@ -152,7 +198,7 @@ rootEl.innerHTML = `
 
     <div class="search-row">
       <span class="prompt-sigil">&gt;</span>
-      <input id="search-input" class="search-input" type="text" placeholder="filter logs or paste resource id (BV... / URL)..." />
+      <input id="search-input" class="search-input" type="text" placeholder="keyword, BV/av/URL, or space.bilibili.com/UID..." />
       <button id="btn-go" class="pill-btn">run</button>
     </div>
 
@@ -176,6 +222,16 @@ rootEl.innerHTML = `
         <label class="cfg-item"><span>bright <em id="val-brightness"></em></span><input id="cfg-brightness" type="range" min="0.15" max="1.1" step="0.05" /></label>
         <label class="cfg-item"><span>saturate <em id="val-saturation"></em></span><input id="cfg-saturation" type="range" min="0" max="1" step="0.05" /></label>
         <label class="cfg-item"><span>height <em id="val-height"></em></span><input id="cfg-height" type="range" min="120" max="380" step="10" /></label>
+        <label class="cfg-item"><span>volume <em id="val-volume"></em></span><input id="cfg-volume" type="range" min="0" max="1" step="0.02" /></label>
+        <label class="cfg-item"><span>sub-size <em id="val-subsize"></em></span><input id="cfg-subsize" type="range" min="10" max="18" step="1" /></label>
+        <label class="cfg-item">
+          <span>sub-mode</span>
+          <select id="cfg-submode">
+            <option value="bar">stdout bar</option>
+            <option value="overlay">video overlay</option>
+            <option value="off">off</option>
+          </select>
+        </label>
         <label class="cfg-item">
           <span>quality</span>
           <select id="cfg-quality">
@@ -188,6 +244,10 @@ rootEl.innerHTML = `
           <span>auto-dim leave</span>
           <input id="cfg-autodim" type="checkbox" />
         </label>
+        <label class="cfg-item">
+          <span>auto-next</span>
+          <input id="cfg-autonext" type="checkbox" />
+        </label>
       </div>
     </div>
 
@@ -196,8 +256,17 @@ rootEl.innerHTML = `
         <video id="video-el" class="stealth-video" playsinline></video>
         <audio id="audio-el" preload="auto"></audio>
         <iframe id="iframe-el" class="stealth-iframe hidden" allowfullscreen></iframe>
+        <div id="sub-overlay" class="sub-overlay hidden">
+          <div id="sub-overlay-text" class="sub-overlay-text"></div>
+        </div>
         <div id="audio-ticker" class="audio-ticker hidden"></div>
       </div>
+
+      <div id="sub-bar" class="sub-bar hidden">
+        <div id="sub-line-prev" class="sub-line sub-line-prev"></div>
+        <div id="sub-line-curr" class="sub-line sub-line-curr"></div>
+      </div>
+
       <div class="transport">
         <div id="progress-track" class="progress-track" title="Seek">
           <div id="progress-fill" class="progress-fill"></div>
@@ -207,6 +276,8 @@ rootEl.innerHTML = `
             <button id="btn-play">play</button>
             <span id="time-label">00:00 / 00:00</span>
             <select id="part-select" class="compact-select hidden" title="Video Part"></select>
+            <button id="btn-autonext" class="pill-btn" title="Auto-play next in list">next</button>
+            <button id="btn-next" class="pill-btn" title="Play Next">&gt;|</button>
           </div>
           <div class="transport-right">
             <select id="rate-select" class="compact-select" title="Speed">
@@ -216,22 +287,43 @@ rootEl.innerHTML = `
               <option value="2">2.0x</option>
             </select>
             <button id="btn-iframe" class="pill-btn" title="Toggle iframe fallback">iframe</button>
-            <input id="vol-slider" class="vol-slider" type="range" min="0" max="1" step="0.05" value="0.6" title="Volume (or scroll on video)" />
+            <div class="vol-group">
+              <button id="btn-mute" class="pill-btn" title="Mute / Unmute (M)">vol 35%</button>
+              <input id="vol-slider" class="vol-slider" type="range" min="0" max="1" step="0.02" value="0.35" title="Volume (↑ / ↓ or wheel)" />
+            </div>
           </div>
         </div>
       </div>
       <div id="now-title" class="now-title"></div>
     </div>
 
-    <div id="fav-bar" class="fav-bar hidden">
-      <span style="color:var(--fg-2);font-size:11px;">folder:</span>
+    <div id="fav-bar" class="subpanel-bar hidden">
+      <span style="color:var(--fg-2);">folder:</span>
       <select id="fav-select" class="compact-select" style="max-width:220px;flex:1;"></select>
       <button id="btn-fav-reload" class="pill-btn">reload</button>
     </div>
 
+    <div id="chan-bar" class="subpanel-bar hidden">
+      <span id="chan-label" class="chan-name">chan: -</span>
+      <select id="chan-order" class="compact-select" title="Sort">
+        <option value="pubdate">latest</option>
+        <option value="click">most played</option>
+        <option value="stow">most saved</option>
+      </select>
+      <input id="chan-filter" class="chan-filter" type="text" placeholder="filter channel..." />
+      <button id="btn-chan-playall" class="pill-btn" title="Play channel from top with auto-next">▶ play all</button>
+    </div>
+
+    <div id="subs-bar" class="subpanel-bar hidden">
+      <span style="color:var(--fg-2);">track:</span>
+      <select id="sub-track-select" class="compact-select" style="max-width:160px;"></select>
+      <span id="sub-count" style="color:var(--fg-2);flex:1;">0 cues</span>
+      <button id="btn-sub-follow" class="pill-btn active">follow</button>
+    </div>
+
     <div id="status-bar" class="status-bar">
       <span id="status-text">initializing...</span>
-      <span id="status-hint" style="color:var(--fg-2);">Esc panic · A audio</span>
+      <span id="status-hint" style="color:var(--fg-2);">Esc panic · C cc · M mute</span>
     </div>
 
     <div id="log-list" class="log-list"></div>
@@ -247,10 +339,10 @@ rootEl.innerHTML = `
 `;
 
 const el = {
-  shell: document.getElementById('shell')!,
   topbar: document.getElementById('topbar')!,
   tabBtns: Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn')),
   btnAuth: document.getElementById('btn-auth') as HTMLButtonElement,
+  btnCc: document.getElementById('btn-cc') as HTMLButtonElement,
   btnAudio: document.getElementById('btn-audio') as HTMLButtonElement,
   btnCfg: document.getElementById('btn-cfg') as HTMLButtonElement,
   btnBoss: document.getElementById('btn-boss') as HTMLButtonElement,
@@ -267,30 +359,53 @@ const el = {
   cfgBrightness: document.getElementById('cfg-brightness') as HTMLInputElement,
   cfgSaturation: document.getElementById('cfg-saturation') as HTMLInputElement,
   cfgHeight: document.getElementById('cfg-height') as HTMLInputElement,
+  cfgVolume: document.getElementById('cfg-volume') as HTMLInputElement,
+  cfgSubSize: document.getElementById('cfg-subsize') as HTMLInputElement,
+  cfgSubMode: document.getElementById('cfg-submode') as HTMLSelectElement,
   cfgQuality: document.getElementById('cfg-quality') as HTMLSelectElement,
   cfgAutodim: document.getElementById('cfg-autodim') as HTMLInputElement,
+  cfgAutonext: document.getElementById('cfg-autonext') as HTMLInputElement,
   valOpacity: document.getElementById('val-opacity')!,
   valBrightness: document.getElementById('val-brightness')!,
   valSaturation: document.getElementById('val-saturation')!,
   valHeight: document.getElementById('val-height')!,
+  valVolume: document.getElementById('val-volume')!,
+  valSubSize: document.getElementById('val-subsize')!,
   playerSection: document.getElementById('player-section')!,
   videoStage: document.getElementById('video-stage')!,
   video: document.getElementById('video-el') as HTMLVideoElement,
   audio: document.getElementById('audio-el') as HTMLAudioElement,
   iframe: document.getElementById('iframe-el') as HTMLIFrameElement,
+  subOverlay: document.getElementById('sub-overlay')!,
+  subOverlayText: document.getElementById('sub-overlay-text')!,
+  subBar: document.getElementById('sub-bar')!,
+  subLinePrev: document.getElementById('sub-line-prev')!,
+  subLineCurr: document.getElementById('sub-line-curr')!,
   audioTicker: document.getElementById('audio-ticker')!,
   progressTrack: document.getElementById('progress-track')!,
   progressFill: document.getElementById('progress-fill')!,
   btnPlay: document.getElementById('btn-play') as HTMLButtonElement,
   timeLabel: document.getElementById('time-label')!,
   partSelect: document.getElementById('part-select') as HTMLSelectElement,
+  btnAutonext: document.getElementById('btn-autonext') as HTMLButtonElement,
+  btnNext: document.getElementById('btn-next') as HTMLButtonElement,
   rateSelect: document.getElementById('rate-select') as HTMLSelectElement,
   btnIframe: document.getElementById('btn-iframe') as HTMLButtonElement,
+  btnMute: document.getElementById('btn-mute') as HTMLButtonElement,
   volSlider: document.getElementById('vol-slider') as HTMLInputElement,
   nowTitle: document.getElementById('now-title')!,
   favBar: document.getElementById('fav-bar')!,
   favSelect: document.getElementById('fav-select') as HTMLSelectElement,
   btnFavReload: document.getElementById('btn-fav-reload') as HTMLButtonElement,
+  chanBar: document.getElementById('chan-bar')!,
+  chanLabel: document.getElementById('chan-label')!,
+  chanOrder: document.getElementById('chan-order') as HTMLSelectElement,
+  chanFilter: document.getElementById('chan-filter') as HTMLInputElement,
+  btnChanPlayAll: document.getElementById('btn-chan-playall') as HTMLButtonElement,
+  subsBar: document.getElementById('subs-bar')!,
+  subTrackSelect: document.getElementById('sub-track-select') as HTMLSelectElement,
+  subCount: document.getElementById('sub-count')!,
+  btnSubFollow: document.getElementById('btn-sub-follow') as HTMLButtonElement,
   statusBar: document.getElementById('status-bar')!,
   statusText: document.getElementById('status-text')!,
   logList: document.getElementById('log-list')!,
@@ -305,6 +420,14 @@ function fmtTime(sec: number): string {
   const rem = s % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${pad(m)}:${pad(rem)}`;
+}
+
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function setStatus(text: string, isError = false) {
@@ -333,6 +456,22 @@ async function callServer<T = any>(name: string, args: Record<string, unknown> =
   return {} as T;
 }
 
+function applyVolumeToMedia() {
+  const vol = Math.min(1, Math.max(0, Number(state.settings.volume ?? 0.35)));
+  const effMuted = state.bossMode || Boolean(state.settings.muted);
+  el.video.volume = vol;
+  el.audio.volume = vol;
+  el.video.muted = effMuted;
+  el.audio.muted = effMuted;
+
+  const pct = `${Math.round(vol * 100)}%`;
+  el.volSlider.value = String(vol);
+  el.cfgVolume.value = String(vol);
+  el.valVolume.textContent = state.settings.muted ? `muted (${pct})` : pct;
+  el.btnMute.textContent = state.settings.muted ? 'muted' : `vol ${pct}`;
+  el.btnMute.classList.toggle('muted-state', Boolean(state.settings.muted));
+}
+
 function applyStealthStyles() {
   const s = state.settings;
   el.videoStage.style.setProperty('--player-height', `${s.playerHeight}px`);
@@ -348,17 +487,31 @@ function applyStealthStyles() {
   el.audioTicker.classList.toggle('hidden', !s.audioOnly);
   el.btnAudio.classList.toggle('active', s.audioOnly);
   el.btnIframe.classList.toggle('active', state.useIframe);
+  el.btnAutonext.classList.toggle('active', s.autoNext);
+
+  el.btnCc.textContent = `[cc:${s.subtitleMode}]`;
+  el.btnCc.classList.toggle('active', s.subtitleMode !== 'off');
+  el.subBar.style.fontSize = `${s.subtitleFontSize}px`;
+  el.subOverlayText.style.fontSize = `${s.subtitleFontSize}px`;
 
   el.cfgOpacity.value = String(s.opacity);
   el.cfgBrightness.value = String(s.brightness);
   el.cfgSaturation.value = String(s.saturation);
   el.cfgHeight.value = String(s.playerHeight);
+  el.cfgSubSize.value = String(s.subtitleFontSize);
+  el.cfgSubMode.value = s.subtitleMode;
   el.cfgQuality.value = String(s.preferQuality);
   el.cfgAutodim.checked = s.autoHideOnLeave;
+  el.cfgAutonext.checked = s.autoNext;
+
   el.valOpacity.textContent = `${Math.round(s.opacity * 100)}%`;
   el.valBrightness.textContent = `${Math.round(s.brightness * 100)}%`;
   el.valSaturation.textContent = `${Math.round(s.saturation * 100)}%`;
   el.valHeight.textContent = `${s.playerHeight}px`;
+  el.valSubSize.textContent = `${s.subtitleFontSize}px`;
+
+  applyVolumeToMedia();
+  renderActiveSubtitle();
 }
 
 function renderAuth() {
@@ -391,17 +544,180 @@ function renderAudioTicker() {
   `;
 }
 
-function escapeHtml(str: string): string {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+function findCueIndex(cues: SubtitleCue[], time: number): number {
+  let lo = 0;
+  let hi = cues.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const c = cues[mid];
+    if (time < c.from) hi = mid - 1;
+    else if (time > c.to) lo = mid + 1;
+    else return mid;
+  }
+  return -1;
+}
+
+function renderActiveSubtitle() {
+  const mode = state.settings.subtitleMode;
+  const hasVideo = Boolean(state.current);
+
+  if (!hasVideo || mode !== 'bar') {
+    el.subBar.classList.add('hidden');
+  } else {
+    el.subBar.classList.remove('hidden');
+    if (state.subLoading) {
+      el.subLinePrev.textContent = '';
+      el.subLineCurr.innerHTML = `<span class="sub-ts">[sub]</span> loading official cc/ai track...`;
+    } else if (state.subCues.length === 0) {
+      el.subLinePrev.textContent = '';
+      el.subLineCurr.innerHTML = `<span class="sub-ts">[sub] no official cc/ai track for this video</span>`;
+    } else {
+      const idx = state.subActiveIdx;
+      const prevCue = idx > 0 ? state.subCues[idx - 1] : null;
+      const currCue = idx >= 0 ? state.subCues[idx] : null;
+      el.subLinePrev.innerHTML = prevCue
+        ? `<span class="sub-ts">[${fmtTime(prevCue.from)}]</span> stdout | ${escapeHtml(prevCue.content)}`
+        : '&nbsp;';
+      el.subLineCurr.innerHTML = currCue
+        ? `<span class="sub-ts">[${fmtTime(currCue.from)}]</span> <span class="sub-pipe">stdout |</span> ${escapeHtml(
+            currCue.content,
+          )}`
+        : `<span class="sub-ts">[--:--]</span> <span class="sub-pipe">stdout |</span> ...`;
+    }
+  }
+
+  const showOverlay =
+    hasVideo &&
+    mode === 'overlay' &&
+    !state.settings.audioOnly &&
+    !state.useIframe &&
+    state.subActiveIdx >= 0 &&
+    Boolean(state.subCues[state.subActiveIdx]?.content);
+
+  if (showOverlay) {
+    el.subOverlayText.textContent = state.subCues[state.subActiveIdx].content;
+    el.subOverlay.classList.remove('hidden');
+  } else {
+    el.subOverlay.classList.add('hidden');
+  }
+}
+
+function updateSubtitleProgress(time: number) {
+  if (state.subCues.length === 0) return;
+  const nextIdx = findCueIndex(state.subCues, time);
+  if (nextIdx === state.subActiveIdx) return;
+  state.subActiveIdx = nextIdx;
+  renderActiveSubtitle();
+
+  if (state.tab === 'subs') {
+    const prevEl = el.logList.querySelector('.cue-row.active');
+    if (prevEl) prevEl.classList.remove('active');
+    if (nextIdx >= 0) {
+      const nextEl = el.logList.querySelector<HTMLElement>(`.cue-row[data-cue-idx="${nextIdx}"]`);
+      if (nextEl) {
+        nextEl.classList.add('active');
+        if (state.subFollow) {
+          nextEl.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    }
+  }
+}
+
+async function fetchSubtitlesForCurrent(lan = '') {
+  if (!state.current) return;
+  const seq = ++state.subReqSeq;
+  const { info, cid } = state.current;
+  state.subLoading = true;
+  state.subTracks = [];
+  state.subActiveLan = '';
+  state.subCues = [];
+  state.subActiveIdx = -1;
+  renderActiveSubtitle();
+  if (state.tab === 'subs') renderList();
+
+  try {
+    const res = await callServer<{
+      tracks: SubtitleTrack[];
+      activeLan: string;
+      cues: SubtitleCue[];
+    }>('app_get_subtitles', { bvid: info.bvid, cid, lan });
+    if (seq !== state.subReqSeq) return;
+    state.subLoading = false;
+    state.subTracks = res.tracks || [];
+    state.subActiveLan = res.activeLan || '';
+    state.subCues = res.cues || [];
+    state.subActiveIdx = findCueIndex(state.subCues, el.video.currentTime || 0);
+    renderActiveSubtitle();
+    if (state.tab === 'subs') renderList();
+  } catch {
+    if (seq !== state.subReqSeq) return;
+    state.subLoading = false;
+    state.subCues = [];
+    renderActiveSubtitle();
+    if (state.tab === 'subs') renderList();
+  }
 }
 
 function renderList() {
   el.tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
   el.favBar.classList.toggle('hidden', state.tab !== 'fav');
+  el.chanBar.classList.toggle('hidden', state.tab !== 'channel');
+  el.subsBar.classList.toggle('hidden', state.tab !== 'subs');
+
+  if (state.tab === 'channel') {
+    el.chanLabel.textContent = state.chanName
+      ? `${state.chanName} (${state.chanTotal})`
+      : state.chanMid
+        ? `uid:${state.chanMid}`
+        : 'chan: -';
+    el.chanOrder.value = state.chanOrder;
+  }
+
+  if (state.tab === 'subs') {
+    el.subTrackSelect.innerHTML =
+      state.subTracks.length > 0
+        ? state.subTracks
+            .map(
+              (t) =>
+                `<option value="${escapeHtml(t.lan)}" ${
+                  t.lan === state.subActiveLan ? 'selected' : ''
+                }>${escapeHtml(t.lanDoc)} (${escapeHtml(t.lan)})</option>`,
+            )
+            .join('')
+        : `<option value="">none</option>`;
+    el.subCount.textContent = state.subLoading ? 'loading...' : `${state.subCues.length} cues`;
+    el.btnSubFollow.classList.toggle('active', state.subFollow);
+
+    if (!state.current) {
+      el.logList.innerHTML = `<div class="empty-state">play a video first to inspect its official CC / AI subtitle log.</div>`;
+      return;
+    }
+    if (state.subLoading) {
+      el.logList.innerHTML = `<div class="empty-state">fetching official CC / AI subtitle track...</div>`;
+      return;
+    }
+    if (state.subCues.length === 0) {
+      el.logList.innerHTML = `<div class="empty-state">no official CC or AI subtitle track found for ${escapeHtml(
+        state.current.info.bvid,
+      )}.\n(tip: log in via [guest] to unlock Bilibili AI subtitles on supported videos.)</div>`;
+      return;
+    }
+
+    el.logList.innerHTML = state.subCues
+      .map(
+        (c, i) => `
+        <div class="cue-row ${i === state.subActiveIdx ? 'active' : ''}" data-cue-idx="${i}" data-from="${
+          c.from
+        }">
+          <span class="cue-ts">[${fmtTime(c.from)}]</span>
+          <span class="cue-text">${escapeHtml(c.content)}</span>
+        </div>
+      `,
+      )
+      .join('');
+    return;
+  }
 
   let items: VideoListItem[] = [];
   let hasMore = false;
@@ -410,7 +726,7 @@ function renderList() {
   if (state.tab === 'search') {
     items = state.searchItems;
     hasMore = state.searchHasMore;
-    emptyMsg = 'enter keyword or paste BV / av / bilibili URL above and press Enter.';
+    emptyMsg = 'enter keyword, BV/av/URL, or space.bilibili.com/UID above and press Enter.';
   } else if (state.tab === 'feed') {
     items = state.feedItems;
     hasMore = state.feedHasMore;
@@ -428,6 +744,12 @@ function renderList() {
     emptyMsg = state.auth.loggedIn
       ? 'no items in this folder.'
       : 'click [guest] to scan QR and load favorite folders.';
+  } else if (state.tab === 'channel') {
+    items = state.chanItems;
+    hasMore = state.chanHasMore;
+    emptyMsg = state.chanMid
+      ? 'no submitted videos matched.'
+      : 'click any uploader name in a list/player, or search space.bilibili.com/UID.';
   } else {
     items = state.historyItems;
     emptyMsg = 'no playback history yet. search or paste a BV id above.';
@@ -444,13 +766,16 @@ function renderList() {
       const num = String(idx + 1).padStart(2, '0');
       const isPlaying = item.bvid === activeBvid;
       const dur = item.durationText || (item.duration ? fmtTime(item.duration) : '--:--');
+      const mid = Number(item.mid || 0);
       return `
         <div class="log-row ${isPlaying ? 'playing' : ''}" data-bvid="${escapeHtml(item.bvid)}" data-cid="${
         item.cid || 0
       }" title="${escapeHtml(item.title)} (${escapeHtml(item.owner)})">
           <span class="log-tag">[${num}]</span>
           <span class="log-dur">${escapeHtml(dur)}</span>
-          <span class="log-owner">${escapeHtml(item.owner || 'unknown')}</span>
+          <span class="log-owner ${mid > 0 ? 'clickable' : ''}" data-mid="${mid}" title="${
+        mid > 0 ? `open channel uid:${mid}` : ''
+      }">${escapeHtml(item.owner || 'unknown')}</span>
           <span class="log-title">${escapeHtml(item.title)}</span>
         </div>
       `;
@@ -461,6 +786,25 @@ function renderList() {
     ? `<div class="list-footer"><button id="btn-load-more">load more...</button></div>`
     : '';
   el.logList.innerHTML = rowsHtml + footerHtml;
+}
+
+function getItemsForTab(tab: TabKey): VideoListItem[] {
+  switch (tab) {
+    case 'search':
+      return state.searchItems;
+    case 'feed':
+      return state.feedItems;
+    case 'toview':
+      return state.toviewItems;
+    case 'fav':
+      return state.favItems;
+    case 'channel':
+      return state.chanItems;
+    case 'history':
+      return state.historyItems;
+    default:
+      return state.playQueue;
+  }
 }
 
 function stopMediaPlayback(clearSrc = false) {
@@ -481,8 +825,7 @@ function syncDashAudio(forceSeek = false) {
     el.audio.currentTime = el.video.currentTime;
   }
   el.audio.playbackRate = el.video.playbackRate;
-  el.audio.volume = el.video.volume;
-  el.audio.muted = el.video.muted;
+  applyVolumeToMedia();
 }
 
 function updatePlayButtonLabel() {
@@ -495,9 +838,15 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
   el.playerSection.classList.remove('hidden');
 
   const { info, play, cid, resumeTime } = resolved;
-  el.nowTitle.innerHTML = `<strong>${escapeHtml(info.bvid)}</strong> · ${escapeHtml(
-    info.owner,
-  )} :: ${escapeHtml(info.title)} <span style="color:var(--fg-2)">(${play.mode}/${play.quality}p)</span>`;
+  const ownerHtml =
+    info.mid > 0
+      ? `<button class="owner-link" data-mid="${info.mid}" title="Open uploader channel">${escapeHtml(
+          info.owner,
+        )}</button>`
+      : escapeHtml(info.owner);
+  el.nowTitle.innerHTML = `<strong>${escapeHtml(info.bvid)}</strong> · ${ownerHtml} :: ${escapeHtml(
+    info.title,
+  )} <span style="color:var(--fg-2)">(${play.mode}/${play.quality}p)</span>`;
 
   if (info.pages.length > 1) {
     el.partSelect.innerHTML = info.pages
@@ -515,6 +864,7 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
 
   stopMediaPlayback(true);
   applyStealthStyles();
+  fetchSubtitlesForCurrent();
 
   if (state.useIframe) {
     el.iframe.src = play.iframeUrl;
@@ -523,9 +873,7 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
     return;
   }
 
-  const vol = Number(el.volSlider.value || 0.6);
-  el.video.volume = vol;
-  el.audio.volume = vol;
+  applyVolumeToMedia();
   el.video.playbackRate = Number(el.rateSelect.value || 1);
 
   if (play.mode === 'dash' && play.audioUrl) {
@@ -553,7 +901,11 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
   renderList();
 }
 
-async function playVideo(bvid: string, cid?: number) {
+async function playVideo(bvid: string, cid?: number, sourceTab?: TabKey) {
+  if (sourceTab && sourceTab !== 'subs') {
+    state.playQueueSource = sourceTab;
+    state.playQueue = [...getItemsForTab(sourceTab)];
+  }
   try {
     setStatus(`resolving ${bvid}...`);
     const resolved = await callServer<ResolvedVideo>('app_resolve_video', {
@@ -565,6 +917,78 @@ async function playVideo(bvid: string, cid?: number) {
     applyResolvedVideo(resolved, true);
   } catch (err: any) {
     setStatus(err?.message || 'failed to load video', true);
+  }
+}
+
+async function playNextInQueue() {
+  if (!state.current || state.playQueue.length === 0) {
+    setStatus('end of queue');
+    return;
+  }
+  const idx = state.playQueue.findIndex((x) => x.bvid === state.current!.info.bvid);
+  const nextIdx = idx >= 0 ? idx + 1 : 0;
+  if (nextIdx < state.playQueue.length) {
+    const nextItem = state.playQueue[nextIdx];
+    await playVideo(nextItem.bvid, nextItem.cid);
+    return;
+  }
+
+  if (state.playQueueSource === 'channel' && state.chanHasMore && state.chanMid) {
+    const prevLen = state.chanItems.length;
+    await loadChannel(state.chanMid, { page: state.chanPage + 1, append: true, switchTab: false });
+    if (state.chanItems.length > prevLen) {
+      state.playQueue = [...state.chanItems];
+      const nextItem = state.chanItems[prevLen];
+      await playVideo(nextItem.bvid, nextItem.cid);
+      return;
+    }
+  }
+  setStatus('queue finished');
+}
+
+async function loadChannel(
+  mid: number,
+  opts: { page?: number; append?: boolean; switchTab?: boolean } = {},
+) {
+  const page = opts.page ?? 1;
+  const append = Boolean(opts.append);
+  const switchTab = opts.switchTab ?? true;
+
+  if (!append && state.chanMid !== mid) {
+    state.chanKeyword = '';
+    el.chanFilter.value = '';
+    state.chanOrder = 'pubdate';
+  }
+  state.chanMid = mid;
+  state.chanPage = page;
+  if (switchTab) state.tab = 'channel';
+  renderList();
+
+  try {
+    setStatus(`loading channel uid:${mid} (p${page})...`);
+    const res = await callServer<{
+      channel: { mid: number; name: string; total: number };
+      items: VideoListItem[];
+      page: number;
+      hasMore: boolean;
+    }>('app_get_space_videos', {
+      mid,
+      page,
+      order: state.chanOrder,
+      keyword: state.chanKeyword,
+    });
+
+    if (res.channel?.name) state.chanName = res.channel.name;
+    state.chanTotal = Number(res.channel?.total ?? res.items.length);
+    state.chanItems = append ? [...state.chanItems, ...(res.items || [])] : res.items || [];
+    state.chanHasMore = Boolean(res.hasMore);
+    if (state.playQueueSource === 'channel') {
+      state.playQueue = [...state.chanItems];
+    }
+    renderList();
+    setStatus(`chan ${state.chanName}: ${state.chanItems.length}/${state.chanTotal}`);
+  } catch (err: any) {
+    setStatus(err?.message || 'channel load failed', true);
   }
 }
 
@@ -595,8 +1019,7 @@ function toggleBossMode(force?: boolean) {
     }
     el.video.pause();
     el.audio.pause();
-    el.video.muted = true;
-    el.audio.muted = true;
+    applyVolumeToMedia();
     if (state.useIframe) {
       el.iframe.src = 'about:blank';
     }
@@ -605,8 +1028,7 @@ function toggleBossMode(force?: boolean) {
     el.bossOverlay.classList.remove('hidden');
   } else {
     el.bossOverlay.classList.add('hidden');
-    el.video.muted = false;
-    el.audio.muted = false;
+    applyVolumeToMedia();
     if (state.useIframe && state.current) {
       el.iframe.src = state.current.play.iframeUrl;
     }
@@ -627,7 +1049,13 @@ async function runSearch(query: string, page = 1) {
       page: number;
       hasMore: boolean;
       directVideo?: any;
+      spaceMid?: number;
     }>('app_search', { query: q, page });
+
+    if (res.spaceMid) {
+      await loadChannel(res.spaceMid, { page: 1, append: false, switchTab: true });
+      return;
+    }
 
     if (page === 1) {
       state.searchItems = res.items || [];
@@ -638,7 +1066,7 @@ async function runSearch(query: string, page = 1) {
     renderList();
     setStatus(`search: ${state.searchItems.length} entries`);
     if (res.directVideo?.bvid) {
-      await playVideo(res.directVideo.bvid);
+      await playVideo(res.directVideo.bvid, undefined, 'search');
     }
   } catch (err: any) {
     setStatus(err?.message || 'search failed', true);
@@ -655,6 +1083,16 @@ async function loadTab(tab: TabKey, forceReload = false) {
   }
   if (tab === 'search') {
     setStatus(`search: ${state.searchItems.length} entries`);
+    return;
+  }
+  if (tab === 'subs') {
+    setStatus(state.current ? `subtitles: ${state.subCues.length} cues` : 'no active video');
+    return;
+  }
+  if (tab === 'channel') {
+    if (state.chanMid && (forceReload || state.chanItems.length === 0)) {
+      await loadChannel(state.chanMid, { page: 1, append: false, switchTab: true });
+    }
     return;
   }
   if (!state.auth.loggedIn) {
@@ -761,18 +1199,42 @@ function stopQrPoll() {
   }
 }
 
-async function persistSettings(patch: Partial<StealthSettings>) {
+async function persistSettings(patch: Partial<StealthSettings>, debounce = false) {
   state.settings = { ...state.settings, ...patch };
   applyStealthStyles();
-  try {
-    const res = await callServer<{ settings: StealthSettings }>('app_save_settings', patch);
-    if (res.settings) {
-      state.settings = res.settings;
-      applyStealthStyles();
+
+  const sendSave = async () => {
+    try {
+      const res = await callServer<{ settings: StealthSettings }>('app_save_settings', {
+        ...state.settings,
+      });
+      if (res.settings) {
+        state.settings = res.settings;
+        applyStealthStyles();
+      }
+    } catch {
+      // keep local settings
     }
-  } catch {
-    // keep local settings
+  };
+
+  if (debounce) {
+    clearTimeout(state.volumeSaveTimer);
+    state.volumeSaveTimer = window.setTimeout(sendSave, 250);
+  } else {
+    await sendSave();
   }
+}
+
+function setVolume(nextVol: number, debounce = false) {
+  const clamped = Math.min(1, Math.max(0, Math.round(nextVol * 100) / 100));
+  persistSettings({ volume: clamped, muted: clamped === 0 ? true : false }, debounce);
+}
+
+function cycleSubtitleMode() {
+  const order: SubtitleMode[] = ['bar', 'overlay', 'off'];
+  const idx = order.indexOf(state.settings.subtitleMode);
+  const next = order[(idx + 1) % order.length];
+  persistSettings({ subtitleMode: next });
 }
 
 function applyInitialPayload(payload: any) {
@@ -798,18 +1260,19 @@ function applyInitialPayload(payload: any) {
     setStatus(payload.initError, true);
   } else if (payload.initialVideo) {
     applyResolvedVideo(payload.initialVideo, true);
+  } else if (payload.channelMid) {
+    loadChannel(Number(payload.channelMid), { page: 1, append: false, switchTab: true });
   } else if (state.tab !== 'history' && state.tab !== 'search') {
     loadTab(state.tab, true);
   } else {
-    setStatus('ready · Esc panic · A audio');
+    setStatus('ready · Esc panic · C cc · M mute');
   }
 }
 
 // Wire UI events
 el.tabBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
-    const t = btn.dataset.tab as TabKey;
-    loadTab(t);
+    loadTab(btn.dataset.tab as TabKey);
   });
 });
 
@@ -851,6 +1314,8 @@ el.btnLogout.addEventListener('click', async () => {
   setStatus('logged out');
 });
 
+el.btnCc.addEventListener('click', cycleSubtitleMode);
+
 el.btnCfg.addEventListener('click', () => {
   el.qrDrawer.classList.add('hidden');
   stopQrPoll();
@@ -870,16 +1335,23 @@ el.topbar.addEventListener('dblclick', (e) => {
 });
 
 el.cfgOpacity.addEventListener('input', () =>
-  persistSettings({ opacity: Number(el.cfgOpacity.value) }),
+  persistSettings({ opacity: Number(el.cfgOpacity.value) }, true),
 );
 el.cfgBrightness.addEventListener('input', () =>
-  persistSettings({ brightness: Number(el.cfgBrightness.value) }),
+  persistSettings({ brightness: Number(el.cfgBrightness.value) }, true),
 );
 el.cfgSaturation.addEventListener('input', () =>
-  persistSettings({ saturation: Number(el.cfgSaturation.value) }),
+  persistSettings({ saturation: Number(el.cfgSaturation.value) }, true),
 );
 el.cfgHeight.addEventListener('input', () =>
-  persistSettings({ playerHeight: Number(el.cfgHeight.value) }),
+  persistSettings({ playerHeight: Number(el.cfgHeight.value) }, true),
+);
+el.cfgVolume.addEventListener('input', () => setVolume(Number(el.cfgVolume.value), true));
+el.cfgSubSize.addEventListener('input', () =>
+  persistSettings({ subtitleFontSize: Number(el.cfgSubSize.value) }, true),
+);
+el.cfgSubMode.addEventListener('change', () =>
+  persistSettings({ subtitleMode: el.cfgSubMode.value as SubtitleMode }),
 );
 el.cfgQuality.addEventListener('change', async () => {
   const qn = Number(el.cfgQuality.value);
@@ -892,6 +1364,9 @@ el.cfgQuality.addEventListener('change', async () => {
 el.cfgAutodim.addEventListener('change', () =>
   persistSettings({ autoHideOnLeave: el.cfgAutodim.checked }),
 );
+el.cfgAutonext.addEventListener('change', () =>
+  persistSettings({ autoNext: el.cfgAutonext.checked }),
+);
 
 // Player controls
 el.btnPlay.addEventListener('click', () => {
@@ -900,6 +1375,22 @@ el.btnPlay.addEventListener('click', () => {
   } else {
     el.video.pause();
   }
+});
+
+el.btnAutonext.addEventListener('click', () =>
+  persistSettings({ autoNext: !state.settings.autoNext }),
+);
+
+el.btnNext.addEventListener('click', () => {
+  playNextInQueue();
+});
+
+el.btnMute.addEventListener('click', () => {
+  persistSettings({ muted: !state.settings.muted });
+});
+
+el.volSlider.addEventListener('input', () => {
+  setVolume(Number(el.volSlider.value), true);
 });
 
 el.video.addEventListener('play', () => {
@@ -928,6 +1419,7 @@ el.video.addEventListener('timeupdate', () => {
   el.progressFill.style.width = `${pct}%`;
   el.timeLabel.textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
   syncDashAudio(false);
+  updateSubtitleProgress(cur);
   saveProgress(false);
   if (state.settings.audioOnly && Math.floor(cur) % 4 === 0) {
     state.tickerIndex++;
@@ -939,6 +1431,9 @@ el.video.addEventListener('ended', () => {
   el.audio.pause();
   updatePlayButtonLabel();
   saveProgress(true);
+  if (state.settings.autoNext && !state.bossMode) {
+    playNextInQueue();
+  }
 });
 
 el.video.addEventListener('error', () => {
@@ -953,12 +1448,7 @@ el.progressTrack.addEventListener('click', (e) => {
   const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
   el.video.currentTime = ratio * dur;
   syncDashAudio(true);
-});
-
-el.volSlider.addEventListener('input', () => {
-  const v = Number(el.volSlider.value);
-  el.video.volume = v;
-  el.audio.volume = v;
+  updateSubtitleProgress(el.video.currentTime);
 });
 
 el.videoStage.addEventListener(
@@ -966,10 +1456,7 @@ el.videoStage.addEventListener(
   (e) => {
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.05 : -0.05;
-    const next = Math.min(1, Math.max(0, Number(el.volSlider.value) + delta));
-    el.volSlider.value = String(next);
-    el.video.volume = next;
-    el.audio.volume = next;
+    setVolume((state.settings.volume ?? 0.35) + delta, true);
   },
   { passive: false },
 );
@@ -1000,6 +1487,13 @@ el.btnIframe.addEventListener('click', () => {
   applyStealthStyles();
 });
 
+el.nowTitle.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('.owner-link');
+  if (!btn) return;
+  const mid = Number(btn.dataset.mid || 0);
+  if (mid > 0) loadChannel(mid, { page: 1, append: false, switchTab: true });
+});
+
 el.favSelect.addEventListener('change', async () => {
   state.selectedFavId = Number(el.favSelect.value);
   state.favItems = [];
@@ -1007,8 +1501,39 @@ el.favSelect.addEventListener('change', async () => {
 });
 el.btnFavReload.addEventListener('click', () => loadTab('fav', true));
 
+el.chanOrder.addEventListener('change', () => {
+  state.chanOrder = el.chanOrder.value as ChannelOrder;
+  if (state.chanMid) loadChannel(state.chanMid, { page: 1, append: false, switchTab: true });
+});
+
+el.chanFilter.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    state.chanKeyword = el.chanFilter.value.trim();
+    if (state.chanMid) loadChannel(state.chanMid, { page: 1, append: false, switchTab: true });
+  }
+});
+
+el.btnChanPlayAll.addEventListener('click', async () => {
+  if (state.chanItems.length === 0) return;
+  await persistSettings({ autoNext: true });
+  const first = state.chanItems[0];
+  await playVideo(first.bvid, first.cid, 'channel');
+});
+
+el.subTrackSelect.addEventListener('change', () => {
+  const lan = el.subTrackSelect.value;
+  if (lan) fetchSubtitlesForCurrent(lan);
+});
+
+el.btnSubFollow.addEventListener('click', () => {
+  state.subFollow = !state.subFollow;
+  el.btnSubFollow.classList.toggle('active', state.subFollow);
+});
+
 el.logList.addEventListener('click', async (e) => {
   const target = e.target as HTMLElement;
+
   if (target.id === 'btn-load-more') {
     if (state.tab === 'search') {
       await runSearch(state.searchQuery, state.searchPage + 1);
@@ -1031,8 +1556,32 @@ el.logList.addEventListener('click', async (e) => {
       state.favPage = nextPage;
       state.favHasMore = Boolean(res.hasMore);
       renderList();
+    } else if (state.tab === 'channel' && state.chanMid) {
+      await loadChannel(state.chanMid, { page: state.chanPage + 1, append: true, switchTab: true });
     }
     return;
+  }
+
+  const cueRow = target.closest<HTMLElement>('.cue-row');
+  if (cueRow) {
+    const from = Number(cueRow.dataset.from || 0);
+    if (state.current && !state.useIframe) {
+      el.video.currentTime = from;
+      syncDashAudio(true);
+      updateSubtitleProgress(from);
+      if (el.video.paused) el.video.play().catch(() => {});
+    }
+    return;
+  }
+
+  const ownerSpan = target.closest<HTMLElement>('.log-owner.clickable');
+  if (ownerSpan) {
+    const mid = Number(ownerSpan.dataset.mid || 0);
+    if (mid > 0) {
+      e.stopPropagation();
+      await loadChannel(mid, { page: 1, append: false, switchTab: true });
+      return;
+    }
   }
 
   const row = target.closest<HTMLElement>('.log-row');
@@ -1040,7 +1589,7 @@ el.logList.addEventListener('click', async (e) => {
   const bvid = row.dataset.bvid;
   const cid = Number(row.dataset.cid || 0) || undefined;
   if (bvid) {
-    await playVideo(bvid, cid);
+    await playVideo(bvid, cid, state.tab);
   }
 });
 
@@ -1086,14 +1635,28 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     persistSettings({ audioOnly: !state.settings.audioOnly });
     renderAudioTicker();
+  } else if (e.code === 'KeyC') {
+    e.preventDefault();
+    cycleSubtitleMode();
+  } else if (e.code === 'KeyM') {
+    e.preventDefault();
+    persistSettings({ muted: !state.settings.muted });
   } else if (e.key === 'ArrowLeft' && state.current && !state.useIframe) {
     e.preventDefault();
     el.video.currentTime = Math.max(0, el.video.currentTime - 5);
     syncDashAudio(true);
+    updateSubtitleProgress(el.video.currentTime);
   } else if (e.key === 'ArrowRight' && state.current && !state.useIframe) {
     e.preventDefault();
     el.video.currentTime = Math.min(el.video.duration || Infinity, el.video.currentTime + 5);
     syncDashAudio(true);
+    updateSubtitleProgress(el.video.currentTime);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    setVolume((state.settings.volume ?? 0.35) + 0.05, true);
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    setVolume((state.settings.volume ?? 0.35) - 0.05, true);
   }
 });
 

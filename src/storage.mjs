@@ -13,6 +13,11 @@ export const DEFAULT_SETTINGS = {
   audioOnly: false,
   autoHideOnLeave: false,
   preferQuality: 64,
+  subtitleMode: 'bar',
+  subtitleFontSize: 12,
+  autoNext: false,
+  volume: 0.35,
+  muted: false,
 };
 
 function resolveDataDir(argv) {
@@ -101,6 +106,15 @@ export class Storage {
       preferQuality: [32, 64, 80].includes(Number(merged.preferQuality))
         ? Number(merged.preferQuality)
         : DEFAULT_SETTINGS.preferQuality,
+      subtitleMode: ['bar', 'overlay', 'off'].includes(merged.subtitleMode)
+        ? merged.subtitleMode
+        : DEFAULT_SETTINGS.subtitleMode,
+      subtitleFontSize: Math.round(
+        clampNumber(merged.subtitleFontSize, 10, 18, DEFAULT_SETTINGS.subtitleFontSize),
+      ),
+      autoNext: Boolean(merged.autoNext),
+      volume: clampNumber(merged.volume, 0, 1, DEFAULT_SETTINGS.volume),
+      muted: Boolean(merged.muted),
     };
     this.writeJsonAtomic(this.settingsFile, sanitized);
     return sanitized;
@@ -118,6 +132,7 @@ export class Storage {
     const entry = {
       bvid: item.bvid,
       cid: item.cid || prev?.cid || 0,
+      mid: Number(item.mid || prev?.mid || 0),
       title: item.title || prev?.title || item.bvid,
       owner: item.owner || prev?.owner || '',
       duration: Number(item.duration || prev?.duration || 0),

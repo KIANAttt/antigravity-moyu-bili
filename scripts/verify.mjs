@@ -49,7 +49,7 @@ try {
   assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.title, 'Build Logs');
 
   const appOnlyTools = toolsList.tools.filter((t) => t.name.startsWith('app_'));
-  assert.equal(appOnlyTools.length, 12, 'expected 12 app_* tools');
+  assert.equal(appOnlyTools.length, 14, 'expected 14 app_* tools');
   for (const t of appOnlyTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must have visibility: ["app"]`);
   }
@@ -91,6 +91,30 @@ try {
   const buf = await mediaResp.arrayBuffer();
   assert.ok(buf.byteLength > 0, 'proxy streamed non-empty video bytes');
   console.log(`[verify] proxy Range stream passed (HTTP ${mediaResp.status}, ${buf.byteLength} bytes)`);
+
+  const uploaderMid = playRes.structuredContent?.info?.mid;
+  assert.ok(uploaderMid > 0, 'resolved video includes uploader mid');
+  await new Promise((r) => setTimeout(r, 350));
+  const spaceRes = await client.callTool({
+    name: 'app_get_space_videos',
+    arguments: { mid: uploaderMid, page: 1, order: 'pubdate' },
+  });
+  assert.ok(!spaceRes.isError, `app_get_space_videos succeeds: ${spaceRes.content?.[0]?.text}`);
+  assert.ok(Array.isArray(spaceRes.structuredContent?.items), 'space videos items array');
+  console.log(
+    `[verify] app_get_space_videos passed (${spaceRes.structuredContent.channel?.name}, ${spaceRes.structuredContent.items.length} items)`,
+  );
+
+  const subRes = await client.callTool({
+    name: 'app_get_subtitles',
+    arguments: { bvid: firstItem.bvid, cid: playRes.structuredContent.cid },
+  });
+  assert.ok(!subRes.isError, `app_get_subtitles succeeds: ${subRes.content?.[0]?.text}`);
+  assert.ok(Array.isArray(subRes.structuredContent?.tracks), 'subtitles tracks array');
+  assert.ok(Array.isArray(subRes.structuredContent?.cues), 'subtitles cues array');
+  console.log(
+    `[verify] app_get_subtitles passed (tracks=${subRes.structuredContent.tracks.length}, cues=${subRes.structuredContent.cues.length})`,
+  );
 } finally {
   await client.close().catch(() => {});
   fs.rmSync(tmpDataDir, { recursive: true, force: true });

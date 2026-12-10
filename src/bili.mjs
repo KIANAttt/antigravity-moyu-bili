@@ -89,16 +89,21 @@ export class BiliClient {
     return { json, res };
   }
 
-  async ensureBuvid() {
+  async ensureBuvid(forceRefresh = false) {
     const s = this.storage.getSession();
-    if (s.buvid3) return s;
+    if (!forceRefresh && s.buvid3) return s;
     try {
-      const { json } = await this.fetchJson('https://api.bilibili.com/x/frontend/finger/spi');
-      if (json.code === 0 && json.data) {
-        return this.storage.saveSession({
-          buvid3: json.data.b_3 || '',
-          buvid4: json.data.b_4 || '',
-        });
+      const res = await fetch('https://api.bilibili.com/x/frontend/finger/spi', {
+        headers: { 'User-Agent': USER_AGENT },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.code === 0 && json.data) {
+          return this.storage.saveSession({
+            buvid3: json.data.b_3 || '',
+            buvid4: json.data.b_4 || '',
+          });
+        }
       }
     } catch (err) {
       console.error('[bili] ensureBuvid failed:', err?.message || err);
@@ -184,6 +189,16 @@ export class BiliClient {
     return null;
   }
 
+  parseSpaceInput(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return null;
+    const spaceUrl = text.match(/space\.bilibili\.com\/(\d+)/i);
+    if (spaceUrl) return { mid: Number(spaceUrl[1]) };
+    const uidPrefix = text.match(/^(?:uid|mid)\s*[:：]\s*(\d+)$/i);
+    if (uidPrefix) return { mid: Number(uidPrefix[1]) };
+    return null;
+  }
+
   async searchVideos(keyword, page = 1) {
     await this.ensureBuvid();
     const runSearch = async (forceRefresh) => {
@@ -216,6 +231,7 @@ export class BiliClient {
       .map((r) => ({
         bvid: r.bvid,
         aid: Number(r.aid || 0),
+        mid: Number(r.mid || 0),
         title: stripHtmlAndDecode(r.title),
         owner: stripHtmlAndDecode(r.author),
         durationText: formatDuration(r.duration || '00:00'),
@@ -452,6 +468,7 @@ export class BiliClient {
       items.push({
         bvid: archive.bvid,
         aid: Number(archive.aid || 0),
+        mid: Number(author?.mid || 0),
         title: stripHtmlAndDecode(archive.title),
         owner: stripHtmlAndDecode(author?.name || ''),
         durationText: formatDuration(archive.duration_text || '00:00'),
@@ -479,6 +496,7 @@ export class BiliClient {
           bvid: v.bvid,
           aid: Number(v.aid || 0),
           cid: Number(v.cid || 0),
+          mid: Number(v.owner?.mid || 0),
           title: stripHtmlAndDecode(v.title),
           owner: stripHtmlAndDecode(v.owner?.name || ''),
           duration: Number(v.duration || 0),
@@ -528,6 +546,7 @@ export class BiliClient {
         .map((m) => ({
           bvid: m.bvid,
           aid: Number(m.id || 0),
+          mid: Number(m.upper?.mid || 0),
           title: stripHtmlAndDecode(m.title),
           owner: stripHtmlAndDecode(m.upper?.name || ''),
           duration: Number(m.duration || 0),
@@ -535,6 +554,183 @@ export class BiliClient {
         })),
       hasMore: Boolean(json.data?.has_more),
       page: Number(page || 1),
+    };
+  }
+
+  async getSpaceInfo(mid) {
+    const uid = Number(mid);
+    if (!uid) throw new Error('Invalid uploader mid');
+    const { json } = await this.fetchJson(
+      `https://api.bilibili.com/x/web-interface/card?mid=${encodeURIComponent(uid)}`,
+    );
+    if (json.code !== 0 || !json.data?.card) {
+      return { mid: uid, name: `uid:${uid}`, fans: 0, archiveCount: 0 };
+    }
+    return {
+      mid: uid,
+      name: stripHtmlAndDecode(json.data.card.name || `uid:${uid}`),
+      fans: Number(json.data.follower || 0),
+      archiveCount: Number(json.data.archive_count || 0),
+    };
+  }
+
+  async getSpaceVideos(mid, { page = 1, order = 'pubdate', keyword = '' } = {}) {
+    const uid = Number(mid);
+    if (!uid) throw new Error('Invalid uploader mid');
+    await this.ensureBuvid();
+    const safeOrder = ['pubdate', 'click', 'stow'].includes(order) ? order : 'pubdate';
+    const safePage = Math.max(1, Number(page) || 1);
+    const cleanKeyword = String(keyword || '').trim();
+
+    const spaceHeaders = {
+      Referer: `https://space.bilibili.com/${uid}/video`,
+      Origin: 'https://space.bilibili.com',
+    };
+
+    if (this.getAuthStatus().loggedIn) {
+      const runSpace = async (forceRefresh) => {
+        const params = { mid: uid, pn: safePage, ps: 30, order: safeOrder };
+        if (cleanKeyword) params.keyword = cleanKeyword;
+        const qs = await this.signWbi(params, forceRefresh);
+        const { json } = await this.fetchJson(
+          `https://api.bilibili.com/x/space/wbi/arc/search?${qs}`,
+          { headers: spaceHeaders },
+        );
+        return json;
+      };
+
+      try {
+        let json = await runSpace(false);
+        if (json.code === -412 || json.code === -352 || json.code === -403) {
+          json = await runSpace(true);
+        }
+        if (json.code === 0) {
+          const vlist = Array.isArray(json.data?.list?.vlist) ? json.data.list.vlist : [];
+          const total = Number(json.data?.page?.count || vlist.length);
+          const items = vlist
+            .filter((v) => v.bvid)
+            .map((v) => ({
+              bvid: v.bvid,
+              aid: Number(v.aid || 0),
+              mid: Number(v.mid || uid),
+              title: stripHtmlAndDecode(v.title),
+              owner: stripHtmlAndDecode(v.author || ''),
+              durationText: formatDuration(v.length || '00:00'),
+              playCount: Number(v.play || 0),
+              created: Number(v.created || 0),
+            }));
+          return {
+            mid: uid,
+            total,
+            page: safePage,
+            hasMore: safePage * 30 < total && items.length > 0,
+            items,
+          };
+        }
+      } catch (err) {
+        console.error('[bili] space wbi fallback to recArchives:', err?.message || err);
+      }
+    }
+
+    const orderby = safeOrder === 'click' ? 'views' : 'pubdate';
+    const fallbackUrl =
+      `https://api.bilibili.com/x/series/recArchivesByKeywords?mid=${encodeURIComponent(uid)}` +
+      `&keywords=${encodeURIComponent(cleanKeyword)}&ps=30&pn=${safePage}&orderby=${orderby}`;
+    let json;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        ({ json } = await this.fetchJson(fallbackUrl, { headers: spaceHeaders }));
+        break;
+      } catch (err) {
+        if (attempt < 2 && String(err?.message || '').includes('HTTP 412')) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          await this.ensureBuvid(true);
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (json.code !== 0) {
+      throw new Error(`Channel fetch failed (${json.code}): ${json.message || 'error'}`);
+    }
+    const archives = Array.isArray(json.data?.archives) ? json.data.archives : [];
+    const total = Number(json.data?.page?.total || archives.length);
+    const items = archives
+      .filter((a) => a.bvid)
+      .map((a) => ({
+        bvid: a.bvid,
+        aid: Number(a.aid || 0),
+        mid: Number(a.upMid || uid),
+        title: stripHtmlAndDecode(a.title),
+        owner: '',
+        duration: Number(a.duration || 0),
+        durationText: formatDuration(a.duration || 0),
+        playCount: Number(a.stat?.view || 0),
+        created: Number(a.pubdate || 0),
+      }));
+    return {
+      mid: uid,
+      total,
+      page: safePage,
+      hasMore: safePage * 30 < total && items.length > 0,
+      items,
+    };
+  }
+
+  async getSubtitleTracks(bvid, cid) {
+    const qs = await this.signWbi({ bvid, cid });
+    const { json } = await this.fetchJson(`https://api.bilibili.com/x/player/wbi/v2?${qs}`);
+    if (json.code !== 0) {
+      throw new Error(`Subtitle tracks failed (${json.code}): ${json.message || 'error'}`);
+    }
+    const raw = Array.isArray(json.data?.subtitle?.subtitles) ? json.data.subtitle.subtitles : [];
+    const tracks = raw
+      .filter((s) => s.subtitle_url)
+      .map((s) => {
+        const rawUrl = String(s.subtitle_url).trim();
+        const url = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+        return {
+          lan: String(s.lan || 'unknown'),
+          lanDoc: stripHtmlAndDecode(s.lan_doc || s.lan || 'Subtitle'),
+          url,
+        };
+      });
+
+    const priority = ['zh-CN', 'zh-Hans', 'ai-zh', 'zh-HK', 'zh-TW', 'en-US'];
+    tracks.sort((a, b) => {
+      const ia = priority.indexOf(a.lan);
+      const ib = priority.indexOf(b.lan);
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    });
+    return tracks;
+  }
+
+  async getSubtitles(bvid, cid, preferredLan = '') {
+    const tracks = await this.getSubtitleTracks(bvid, cid);
+    if (tracks.length === 0) {
+      return { tracks: [], activeLan: '', cues: [] };
+    }
+    const chosen = (preferredLan && tracks.find((t) => t.lan === preferredLan)) || tracks[0];
+    const parsedUrl = new URL(chosen.url);
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      (!parsedUrl.hostname.endsWith('.hdslb.com') && !parsedUrl.hostname.endsWith('.bilibili.com'))
+    ) {
+      throw new Error(`Untrusted subtitle host: ${parsedUrl.hostname}`);
+    }
+    const { json } = await this.fetchJson(chosen.url);
+    const body = Array.isArray(json?.body) ? json.body : [];
+    const cues = body
+      .map((c) => ({
+        from: Number(c.from || 0),
+        to: Number(c.to || 0),
+        content: String(c.content || '').trim(),
+      }))
+      .filter((c) => c.content);
+    return {
+      tracks: tracks.map(({ lan, lanDoc }) => ({ lan, lanDoc })),
+      activeLan: chosen.lan,
+      cues,
     };
   }
 }
