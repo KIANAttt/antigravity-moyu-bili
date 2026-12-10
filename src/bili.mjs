@@ -733,4 +733,65 @@ export class BiliClient {
       cues,
     };
   }
+
+  async getCloudHistory({ max = 0, viewAt = 0, ps = 30 } = {}) {
+    this.requireAuth();
+    const qs = new URLSearchParams({
+      max: String(Number(max) || 0),
+      view_at: String(Number(viewAt) || 0),
+      ps: String(Math.min(30, Math.max(1, Number(ps) || 30))),
+      type: 'archive',
+    });
+    const { json } = await this.fetchJson(
+      `https://api.bilibili.com/x/web-interface/history/cursor?${qs.toString()}`,
+    );
+    if (json.code !== 0) {
+      throw new Error(`Cloud history failed (${json.code}): ${json.message || 'error'}`);
+    }
+    const list = Array.isArray(json.data?.list) ? json.data.list : [];
+    const items = list
+      .filter((item) => item?.history?.bvid)
+      .map((item) => ({
+        bvid: item.history.bvid,
+        aid: Number(item.history.oid || 0),
+        cid: Number(item.history.cid || 0),
+        mid: Number(item.author_mid || 0),
+        title: stripHtmlAndDecode(item.title),
+        owner: stripHtmlAndDecode(item.author_name || ''),
+        duration: Number(item.duration || 0),
+        durationText: formatDuration(item.duration || 0),
+        progress: Number(item.progress ?? 0),
+        viewAt: Number(item.view_at || 0),
+      }));
+    const cursor = {
+      max: Number(json.data?.cursor?.max || 0),
+      viewAt: Number(json.data?.cursor?.view_at || 0),
+    };
+    return {
+      items,
+      cursor,
+      hasMore: items.length > 0 && cursor.max > 0,
+    };
+  }
+
+  async reportHistoryProgress({ aid, cid, progress }) {
+    const s = this.storage.getSession();
+    const csrf = s.cookies?.bili_jct || '';
+    if (!s.cookies?.SESSDATA || !csrf || !aid || !cid) {
+      return { synced: false };
+    }
+    const body = new URLSearchParams({
+      aid: String(Number(aid)),
+      cid: String(Number(cid)),
+      progress: String(Math.max(0, Math.floor(Number(progress) || 0))),
+      platform: 'web',
+      csrf,
+    });
+    const { json } = await this.fetchJson('https://api.bilibili.com/x/v2/history/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    return { synced: json.code === 0, code: json.code };
+  }
 }

@@ -49,7 +49,7 @@ try {
   assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.title, 'Build Logs');
 
   const appOnlyTools = toolsList.tools.filter((t) => t.name.startsWith('app_'));
-  assert.equal(appOnlyTools.length, 14, 'expected 14 app_* tools');
+  assert.equal(appOnlyTools.length, 15, 'expected 15 app_* tools');
   for (const t of appOnlyTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must have visibility: ["app"]`);
   }
@@ -59,6 +59,8 @@ try {
   assert.ok(!openRes.isError, 'open_build_logs({}) succeeds');
   assert.ok(openRes.content?.[0]?.text, 'open_build_logs returns content text');
   assert.ok(openRes.structuredContent?.settings, 'open_build_logs returns structuredContent.settings');
+  assert.equal(openRes.structuredContent.settings.syncCloudHistory, true, 'syncCloudHistory defaults to true');
+  assert.equal(openRes.structuredContent.settings.subtitleFontSize, 15, 'subtitleFontSize defaults to 15');
   console.log('[verify] open_build_logs({}) passed');
 
   const qrRes = await client.callTool({ name: 'app_qr_generate', arguments: {} });

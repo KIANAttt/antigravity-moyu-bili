@@ -276,25 +276,52 @@ iframe.stealth-iframe {
 }
 
 .sub-overlay-text {
-  background: rgba(12, 13, 16, 0.78);
-  color: var(--fg-0);
-  padding: 2px 8px;
-  border-radius: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(10, 12, 16, 0.88);
+  color: #f0f6fc;
+  font-family: var(--sans);
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   text-align: center;
-  line-height: 1.35;
+  line-height: 1.4;
   max-width: 100%;
   word-break: break-word;
 }
 
 .sub-bar {
-  padding: 4px 8px;
-  background: #0e1014;
-  border-top: 1px solid var(--border);
+  position: relative;
+  padding: 7px 10px;
+  min-height: 48px;
+  background: #171b22;
+  border-top: 1px solid #30363d;
+  border-left: 3px solid var(--accent);
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  line-height: 1.35;
+  gap: 3px;
+}
+
+.sub-size-btns {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: flex;
+  gap: 3px;
+  opacity: 0.45;
+  transition: opacity 0.12s ease;
+}
+
+.sub-bar:hover .sub-size-btns {
+  opacity: 1;
+}
+
+.sub-size-btn {
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--fg-1);
+  border-color: #30363d;
+  background: var(--bg-1);
 }
 
 .sub-line {
@@ -304,19 +331,27 @@ iframe.stealth-iframe {
 }
 
 .sub-line-prev {
-  color: var(--fg-2);
+  font-size: 11px;
+  color: #7d8590;
+  padding-right: 42px;
 }
 
 .sub-line-curr {
-  color: var(--fg-0);
+  font-family: var(--sans);
+  color: #f0f6fc;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+  padding-right: 42px;
 }
 
 .sub-ts {
-  color: var(--fg-2);
-}
-
-.sub-pipe {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
   color: var(--accent);
+  margin-right: 6px;
 }
 
 .audio-ticker {
@@ -533,6 +568,12 @@ iframe.stealth-iframe {
   color: var(--accent);
   flex-shrink: 0;
   font-size: 11px;
+}
+
+.log-prog {
+  color: var(--fg-2);
+  flex-shrink: 0;
+  font-size: 10.5px;
 }
 
 .log-owner {

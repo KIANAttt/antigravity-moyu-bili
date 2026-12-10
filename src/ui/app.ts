@@ -25,6 +25,7 @@ interface StealthSettings {
   autoNext: boolean;
   volume: number;
   muted: boolean;
+  syncCloudHistory: boolean;
 }
 
 interface VideoListItem {
@@ -125,10 +126,11 @@ const state = {
     autoHideOnLeave: false,
     preferQuality: 64,
     subtitleMode: 'bar',
-    subtitleFontSize: 12,
+    subtitleFontSize: 15,
     autoNext: false,
     volume: 0.35,
     muted: false,
+    syncCloudHistory: true,
   } as StealthSettings,
   tab: 'history' as TabKey,
   bossMode: false,
@@ -155,6 +157,11 @@ const state = {
   chanHasMore: false,
   chanItems: [] as VideoListItem[],
   historyItems: [] as VideoListItem[],
+  histMode: 'cloud' as 'cloud' | 'local',
+  cloudHistItems: [] as VideoListItem[],
+  cloudCursor: { max: 0, viewAt: 0 },
+  cloudHasMore: false,
+  cloudSyncInfo: '',
   playQueue: [] as VideoListItem[],
   playQueueSource: 'history' as TabKey,
   current: null as ResolvedVideo | null,
@@ -223,11 +230,11 @@ rootEl.innerHTML = `
         <label class="cfg-item"><span>saturate <em id="val-saturation"></em></span><input id="cfg-saturation" type="range" min="0" max="1" step="0.05" /></label>
         <label class="cfg-item"><span>height <em id="val-height"></em></span><input id="cfg-height" type="range" min="120" max="380" step="10" /></label>
         <label class="cfg-item"><span>volume <em id="val-volume"></em></span><input id="cfg-volume" type="range" min="0" max="1" step="0.02" /></label>
-        <label class="cfg-item"><span>sub-size <em id="val-subsize"></em></span><input id="cfg-subsize" type="range" min="10" max="18" step="1" /></label>
+        <label class="cfg-item"><span>sub-size <em id="val-subsize"></em></span><input id="cfg-subsize" type="range" min="12" max="24" step="1" /></label>
         <label class="cfg-item">
           <span>sub-mode</span>
           <select id="cfg-submode">
-            <option value="bar">stdout bar</option>
+            <option value="bar">subtitle bar</option>
             <option value="overlay">video overlay</option>
             <option value="off">off</option>
           </select>
@@ -248,6 +255,10 @@ rootEl.innerHTML = `
           <span>auto-next</span>
           <input id="cfg-autonext" type="checkbox" />
         </label>
+        <label class="cfg-item">
+          <span>sync-cloud</span>
+          <input id="cfg-synccloud" type="checkbox" />
+        </label>
       </div>
     </div>
 
@@ -263,8 +274,12 @@ rootEl.innerHTML = `
       </div>
 
       <div id="sub-bar" class="sub-bar hidden">
+        <div class="sub-size-btns">
+          <button id="btn-sub-dec" class="sub-size-btn" title="Smaller subtitle">-</button>
+          <button id="btn-sub-inc" class="sub-size-btn" title="Larger subtitle">+</button>
+        </div>
         <div id="sub-line-prev" class="sub-line sub-line-prev"></div>
-        <div id="sub-line-curr" class="sub-line sub-line-curr"></div>
+        <div id="sub-line-curr" class="sub-line-curr"></div>
       </div>
 
       <div class="transport">
@@ -321,6 +336,13 @@ rootEl.innerHTML = `
       <button id="btn-sub-follow" class="pill-btn active">follow</button>
     </div>
 
+    <div id="hist-bar" class="subpanel-bar hidden">
+      <button id="btn-hist-cloud" class="pill-btn active" title="Synced across Web &amp; App">cloud</button>
+      <button id="btn-hist-local" class="pill-btn" title="Plugin local history only">local</button>
+      <button id="btn-hist-reload" class="pill-btn">reload</button>
+      <span id="hist-sync-info" style="color:var(--fg-2);flex:1;text-align:right;"></span>
+    </div>
+
     <div id="status-bar" class="status-bar">
       <span id="status-text">initializing...</span>
       <span id="status-hint" style="color:var(--fg-2);">Esc panic · C cc · M mute</span>
@@ -365,6 +387,7 @@ const el = {
   cfgQuality: document.getElementById('cfg-quality') as HTMLSelectElement,
   cfgAutodim: document.getElementById('cfg-autodim') as HTMLInputElement,
   cfgAutonext: document.getElementById('cfg-autonext') as HTMLInputElement,
+  cfgSyncCloud: document.getElementById('cfg-synccloud') as HTMLInputElement,
   valOpacity: document.getElementById('val-opacity')!,
   valBrightness: document.getElementById('val-brightness')!,
   valSaturation: document.getElementById('val-saturation')!,
@@ -379,6 +402,8 @@ const el = {
   subOverlay: document.getElementById('sub-overlay')!,
   subOverlayText: document.getElementById('sub-overlay-text')!,
   subBar: document.getElementById('sub-bar')!,
+  btnSubDec: document.getElementById('btn-sub-dec') as HTMLButtonElement,
+  btnSubInc: document.getElementById('btn-sub-inc') as HTMLButtonElement,
   subLinePrev: document.getElementById('sub-line-prev')!,
   subLineCurr: document.getElementById('sub-line-curr')!,
   audioTicker: document.getElementById('audio-ticker')!,
@@ -406,6 +431,11 @@ const el = {
   subTrackSelect: document.getElementById('sub-track-select') as HTMLSelectElement,
   subCount: document.getElementById('sub-count')!,
   btnSubFollow: document.getElementById('btn-sub-follow') as HTMLButtonElement,
+  histBar: document.getElementById('hist-bar')!,
+  btnHistCloud: document.getElementById('btn-hist-cloud') as HTMLButtonElement,
+  btnHistLocal: document.getElementById('btn-hist-local') as HTMLButtonElement,
+  btnHistReload: document.getElementById('btn-hist-reload') as HTMLButtonElement,
+  histSyncInfo: document.getElementById('hist-sync-info')!,
   statusBar: document.getElementById('status-bar')!,
   statusText: document.getElementById('status-text')!,
   logList: document.getElementById('log-list')!,
@@ -491,7 +521,7 @@ function applyStealthStyles() {
 
   el.btnCc.textContent = `[cc:${s.subtitleMode}]`;
   el.btnCc.classList.toggle('active', s.subtitleMode !== 'off');
-  el.subBar.style.fontSize = `${s.subtitleFontSize}px`;
+  el.subLineCurr.style.fontSize = `${s.subtitleFontSize}px`;
   el.subOverlayText.style.fontSize = `${s.subtitleFontSize}px`;
 
   el.cfgOpacity.value = String(s.opacity);
@@ -503,6 +533,7 @@ function applyStealthStyles() {
   el.cfgQuality.value = String(s.preferQuality);
   el.cfgAutodim.checked = s.autoHideOnLeave;
   el.cfgAutonext.checked = s.autoNext;
+  el.cfgSyncCloud.checked = s.syncCloudHistory;
 
   el.valOpacity.textContent = `${Math.round(s.opacity * 100)}%`;
   el.valBrightness.textContent = `${Math.round(s.brightness * 100)}%`;
@@ -567,22 +598,20 @@ function renderActiveSubtitle() {
     el.subBar.classList.remove('hidden');
     if (state.subLoading) {
       el.subLinePrev.textContent = '';
-      el.subLineCurr.innerHTML = `<span class="sub-ts">[sub]</span> loading official cc/ai track...`;
+      el.subLineCurr.innerHTML = `<span class="sub-ts">[sub]</span>loading official cc/ai track...`;
     } else if (state.subCues.length === 0) {
       el.subLinePrev.textContent = '';
-      el.subLineCurr.innerHTML = `<span class="sub-ts">[sub] no official cc/ai track for this video</span>`;
+      el.subLineCurr.innerHTML = `<span class="sub-ts">[sub]</span><span style="color:#7d8590;font-weight:400;">no official cc/ai subtitle for this video</span>`;
     } else {
       const idx = state.subActiveIdx;
       const prevCue = idx > 0 ? state.subCues[idx - 1] : null;
       const currCue = idx >= 0 ? state.subCues[idx] : null;
       el.subLinePrev.innerHTML = prevCue
-        ? `<span class="sub-ts">[${fmtTime(prevCue.from)}]</span> stdout | ${escapeHtml(prevCue.content)}`
+        ? `<span class="sub-ts">[${fmtTime(prevCue.from)}]</span>${escapeHtml(prevCue.content)}`
         : '&nbsp;';
       el.subLineCurr.innerHTML = currCue
-        ? `<span class="sub-ts">[${fmtTime(currCue.from)}]</span> <span class="sub-pipe">stdout |</span> ${escapeHtml(
-            currCue.content,
-          )}`
-        : `<span class="sub-ts">[--:--]</span> <span class="sub-pipe">stdout |</span> ...`;
+        ? `<span class="sub-ts">[${fmtTime(currCue.from)}]</span>${escapeHtml(currCue.content)}`
+        : `<span class="sub-ts">[--:--]</span><span style="color:#7d8590;font-weight:400;">...</span>`;
     }
   }
 
@@ -664,6 +693,19 @@ function renderList() {
   el.favBar.classList.toggle('hidden', state.tab !== 'fav');
   el.chanBar.classList.toggle('hidden', state.tab !== 'channel');
   el.subsBar.classList.toggle('hidden', state.tab !== 'subs');
+  el.histBar.classList.toggle('hidden', state.tab !== 'history');
+
+  if (state.tab === 'history') {
+    const useCloud = state.auth.loggedIn && state.histMode === 'cloud';
+    el.btnHistCloud.classList.toggle('active', useCloud);
+    el.btnHistLocal.classList.toggle('active', !useCloud);
+    el.btnHistCloud.disabled = !state.auth.loggedIn;
+    el.histSyncInfo.textContent = !state.auth.loggedIn
+      ? 'local only (login for cloud sync)'
+      : state.settings.syncCloudHistory
+        ? state.cloudSyncInfo || '2-way sync on'
+        : 'sync-cloud off (no upload)';
+  }
 
   if (state.tab === 'channel') {
     el.chanLabel.textContent = state.chanName
@@ -751,8 +793,12 @@ function renderList() {
       ? 'no submitted videos matched.'
       : 'click any uploader name in a list/player, or search space.bilibili.com/UID.';
   } else {
-    items = state.historyItems;
-    emptyMsg = 'no playback history yet. search or paste a BV id above.';
+    const useCloud = state.auth.loggedIn && state.histMode === 'cloud';
+    items = useCloud ? state.cloudHistItems : state.historyItems;
+    hasMore = useCloud && state.cloudHasMore;
+    emptyMsg = useCloud
+      ? 'no cloud watch history loaded.'
+      : 'no local playback history yet. search or paste a BV id above.';
   }
 
   if (items.length === 0) {
@@ -767,12 +813,18 @@ function renderList() {
       const isPlaying = item.bvid === activeBvid;
       const dur = item.durationText || (item.duration ? fmtTime(item.duration) : '--:--');
       const mid = Number(item.mid || 0);
+      const progVal = Number(item.progress ?? 0);
+      const progHtml =
+        state.tab === 'history' && progVal !== 0
+          ? `<span class="log-prog">${progVal < 0 ? 'done' : `@${fmtTime(progVal)}`}</span>`
+          : '';
       return `
         <div class="log-row ${isPlaying ? 'playing' : ''}" data-bvid="${escapeHtml(item.bvid)}" data-cid="${
         item.cid || 0
-      }" title="${escapeHtml(item.title)} (${escapeHtml(item.owner)})">
+      }" data-prog="${progVal}" title="${escapeHtml(item.title)} (${escapeHtml(item.owner)})">
           <span class="log-tag">[${num}]</span>
           <span class="log-dur">${escapeHtml(dur)}</span>
+          ${progHtml}
           <span class="log-owner ${mid > 0 ? 'clickable' : ''}" data-mid="${mid}" title="${
         mid > 0 ? `open channel uid:${mid}` : ''
       }">${escapeHtml(item.owner || 'unknown')}</span>
@@ -801,7 +853,9 @@ function getItemsForTab(tab: TabKey): VideoListItem[] {
     case 'channel':
       return state.chanItems;
     case 'history':
-      return state.historyItems;
+      return state.auth.loggedIn && state.histMode === 'cloud'
+        ? state.cloudHistItems
+        : state.historyItems;
     default:
       return state.playQueue;
   }
@@ -901,7 +955,7 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
   renderList();
 }
 
-async function playVideo(bvid: string, cid?: number, sourceTab?: TabKey) {
+async function playVideo(bvid: string, cid?: number, sourceTab?: TabKey, startTime?: number) {
   if (sourceTab && sourceTab !== 'subs') {
     state.playQueueSource = sourceTab;
     state.playQueue = [...getItemsForTab(sourceTab)];
@@ -913,6 +967,7 @@ async function playVideo(bvid: string, cid?: number, sourceTab?: TabKey) {
       cid,
       qn: state.settings.preferQuality,
       preferDash: state.settings.preferQuality >= 80,
+      startTime,
     });
     applyResolvedVideo(resolved, true);
   } catch (err: any) {
@@ -992,19 +1047,57 @@ async function loadChannel(
   }
 }
 
+async function loadCloudHistory(append = false) {
+  if (!state.auth.loggedIn) return;
+  try {
+    setStatus('fetching cloud history...');
+    const res = await callServer<{
+      items: VideoListItem[];
+      cursor: { max: number; viewAt: number };
+      hasMore: boolean;
+    }>('app_get_cloud_history', {
+      max: append ? state.cloudCursor.max : 0,
+      viewAt: append ? state.cloudCursor.viewAt : 0,
+    });
+    state.cloudHistItems = append
+      ? [...state.cloudHistItems, ...(res.items || [])]
+      : res.items || [];
+    state.cloudCursor = res.cursor || { max: 0, viewAt: 0 };
+    state.cloudHasMore = Boolean(res.hasMore);
+    renderList();
+    setStatus(`cloud history: ${state.cloudHistItems.length} entries`);
+  } catch (err: any) {
+    setStatus(err?.message || 'cloud history failed', true);
+  }
+}
+
 async function saveProgress(force = false) {
   if (!state.current || state.useIframe) return;
   const now = Date.now();
-  if (!force && now - state.lastProgressSaveAt < 10000) return;
+  if (!force && now - state.lastProgressSaveAt < 15000) return;
   state.lastProgressSaveAt = now;
   try {
-    const res = await callServer<{ history: VideoListItem[] }>('app_save_progress', {
-      bvid: state.current.info.bvid,
-      cid: state.current.cid,
-      time: el.video.currentTime || 0,
-      duration: el.video.duration || state.current.info.duration || 0,
-    });
+    const res = await callServer<{ history: VideoListItem[]; cloudSynced?: boolean }>(
+      'app_save_progress',
+      {
+        bvid: state.current.info.bvid,
+        aid: state.current.info.aid,
+        cid: state.current.cid,
+        time: el.video.currentTime || 0,
+        duration: el.video.duration || state.current.info.duration || 0,
+        syncCloud: state.settings.syncCloudHistory,
+      },
+    );
     if (res.history) state.historyItems = res.history;
+    if (res.cloudSynced) {
+      const d = new Date();
+      state.cloudSyncInfo = `synced ${String(d.getHours()).padStart(2, '0')}:${String(
+        d.getMinutes(),
+      ).padStart(2, '0')}`;
+      if (state.tab === 'history') {
+        el.histSyncInfo.textContent = state.cloudSyncInfo;
+      }
+    }
   } catch {
     // non-fatal
   }
@@ -1078,7 +1171,15 @@ async function loadTab(tab: TabKey, forceReload = false) {
   renderList();
 
   if (tab === 'history') {
-    setStatus(`history: ${state.historyItems.length} entries`);
+    if (state.auth.loggedIn && state.histMode === 'cloud') {
+      if (forceReload || state.cloudHistItems.length === 0) {
+        await loadCloudHistory(false);
+      } else {
+        setStatus(`cloud history: ${state.cloudHistItems.length} entries`);
+      }
+    } else {
+      setStatus(`local history: ${state.historyItems.length} entries`);
+    }
     return;
   }
   if (tab === 'search') {
@@ -1176,10 +1277,11 @@ async function startQrLogin() {
         } else if (poll.status === 'authenticated') {
           stopQrPoll();
           if (poll.auth) state.auth = poll.auth;
+          state.histMode = 'cloud';
           renderAuth();
           el.qrDrawer.classList.add('hidden');
           setStatus(`authenticated as ${state.auth.uname}`);
-          if (state.tab === 'feed' || state.tab === 'toview' || state.tab === 'fav') {
+          if (['feed', 'toview', 'fav', 'history'].includes(state.tab)) {
             loadTab(state.tab, true);
           }
         }
@@ -1227,7 +1329,12 @@ async function persistSettings(patch: Partial<StealthSettings>, debounce = false
 
 function setVolume(nextVol: number, debounce = false) {
   const clamped = Math.min(1, Math.max(0, Math.round(nextVol * 100) / 100));
-  persistSettings({ volume: clamped, muted: clamped === 0 ? true : false }, debounce);
+  persistSettings({ volume: clamped, muted: clamped === 0 }, debounce);
+}
+
+function stepSubtitleSize(delta: number) {
+  const next = Math.min(24, Math.max(12, Number(state.settings.subtitleFontSize || 15) + delta));
+  persistSettings({ subtitleFontSize: next }, true);
 }
 
 function cycleSubtitleMode() {
@@ -1251,6 +1358,7 @@ function applyInitialPayload(payload: any) {
     state.searchHasMore = Boolean(payload.initialSearch.hasMore);
   }
   if (payload.tab) state.tab = payload.tab;
+  state.histMode = state.auth.loggedIn ? 'cloud' : 'local';
 
   renderAuth();
   applyStealthStyles();
@@ -1262,7 +1370,7 @@ function applyInitialPayload(payload: any) {
     applyResolvedVideo(payload.initialVideo, true);
   } else if (payload.channelMid) {
     loadChannel(Number(payload.channelMid), { page: 1, append: false, switchTab: true });
-  } else if (state.tab !== 'history' && state.tab !== 'search') {
+  } else if (state.tab !== 'search') {
     loadTab(state.tab, true);
   } else {
     setStatus('ready · Esc panic · C cc · M mute');
@@ -1308,6 +1416,8 @@ el.btnLogout.addEventListener('click', async () => {
   state.toviewItems = [];
   state.favFolders = [];
   state.favItems = [];
+  state.cloudHistItems = [];
+  state.histMode = 'local';
   renderAuth();
   renderList();
   el.qrDrawer.classList.add('hidden');
@@ -1315,6 +1425,8 @@ el.btnLogout.addEventListener('click', async () => {
 });
 
 el.btnCc.addEventListener('click', cycleSubtitleMode);
+el.btnSubDec.addEventListener('click', () => stepSubtitleSize(-1));
+el.btnSubInc.addEventListener('click', () => stepSubtitleSize(1));
 
 el.btnCfg.addEventListener('click', () => {
   el.qrDrawer.classList.add('hidden');
@@ -1367,6 +1479,24 @@ el.cfgAutodim.addEventListener('change', () =>
 el.cfgAutonext.addEventListener('change', () =>
   persistSettings({ autoNext: el.cfgAutonext.checked }),
 );
+el.cfgSyncCloud.addEventListener('change', () => {
+  persistSettings({ syncCloudHistory: el.cfgSyncCloud.checked });
+  if (state.tab === 'history') renderList();
+});
+
+// History bar controls
+el.btnHistCloud.addEventListener('click', async () => {
+  if (!state.auth.loggedIn) return;
+  state.histMode = 'cloud';
+  renderList();
+  await loadTab('history', state.cloudHistItems.length === 0);
+});
+el.btnHistLocal.addEventListener('click', () => {
+  state.histMode = 'local';
+  renderList();
+  setStatus(`local history: ${state.historyItems.length} entries`);
+});
+el.btnHistReload.addEventListener('click', () => loadTab('history', true));
 
 // Player controls
 el.btnPlay.addEventListener('click', () => {
@@ -1558,6 +1688,8 @@ el.logList.addEventListener('click', async (e) => {
       renderList();
     } else if (state.tab === 'channel' && state.chanMid) {
       await loadChannel(state.chanMid, { page: state.chanPage + 1, append: true, switchTab: true });
+    } else if (state.tab === 'history' && state.histMode === 'cloud' && state.auth.loggedIn) {
+      await loadCloudHistory(true);
     }
     return;
   }
@@ -1588,8 +1720,11 @@ el.logList.addEventListener('click', async (e) => {
   if (!row) return;
   const bvid = row.dataset.bvid;
   const cid = Number(row.dataset.cid || 0) || undefined;
+  const prog = Number(row.dataset.prog || 0);
   if (bvid) {
-    await playVideo(bvid, cid, state.tab);
+    await saveProgress(true);
+    const startTime = state.tab === 'history' && prog > 5 ? prog : undefined;
+    await playVideo(bvid, cid, state.tab, startTime);
   }
 });
 

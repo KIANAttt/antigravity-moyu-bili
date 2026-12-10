@@ -14,10 +14,11 @@ export const DEFAULT_SETTINGS = {
   autoHideOnLeave: false,
   preferQuality: 64,
   subtitleMode: 'bar',
-  subtitleFontSize: 12,
+  subtitleFontSize: 15,
   autoNext: false,
   volume: 0.35,
   muted: false,
+  syncCloudHistory: true,
 };
 
 function resolveDataDir(argv) {
@@ -91,7 +92,11 @@ export class Storage {
 
   getSettings() {
     const saved = this.readJson(this.settingsFile, {});
-    return { ...DEFAULT_SETTINGS, ...saved };
+    const merged = { ...DEFAULT_SETTINGS, ...saved };
+    if (saved.syncCloudHistory === undefined && saved.subtitleFontSize === 12) {
+      merged.subtitleFontSize = DEFAULT_SETTINGS.subtitleFontSize;
+    }
+    return merged;
   }
 
   saveSettings(patch) {
@@ -110,11 +115,12 @@ export class Storage {
         ? merged.subtitleMode
         : DEFAULT_SETTINGS.subtitleMode,
       subtitleFontSize: Math.round(
-        clampNumber(merged.subtitleFontSize, 10, 18, DEFAULT_SETTINGS.subtitleFontSize),
+        clampNumber(merged.subtitleFontSize, 12, 24, DEFAULT_SETTINGS.subtitleFontSize),
       ),
       autoNext: Boolean(merged.autoNext),
       volume: clampNumber(merged.volume, 0, 1, DEFAULT_SETTINGS.volume),
       muted: Boolean(merged.muted),
+      syncCloudHistory: Boolean(merged.syncCloudHistory),
     };
     this.writeJsonAtomic(this.settingsFile, sanitized);
     return sanitized;
@@ -131,6 +137,7 @@ export class Storage {
     const prev = this.getHistory().find((x) => x.bvid === item.bvid);
     const entry = {
       bvid: item.bvid,
+      aid: Number(item.aid || prev?.aid || 0),
       cid: item.cid || prev?.cid || 0,
       mid: Number(item.mid || prev?.mid || 0),
       title: item.title || prev?.title || item.bvid,

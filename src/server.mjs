@@ -95,6 +95,7 @@ const TOOLS = [
         autoNext: { type: 'boolean' },
         volume: { type: 'number' },
         muted: { type: 'boolean' },
+        syncCloudHistory: { type: 'boolean' },
       },
       additionalProperties: false,
     },
@@ -126,6 +127,7 @@ const TOOLS = [
         cid: { type: 'number' },
         qn: { type: 'number' },
         preferDash: { type: 'boolean' },
+        startTime: { type: 'number' },
       },
       required: ['bvid'],
       additionalProperties: false,
@@ -140,9 +142,11 @@ const TOOLS = [
       type: 'object',
       properties: {
         bvid: { type: 'string' },
+        aid: { type: 'number' },
         cid: { type: 'number' },
         time: { type: 'number' },
         duration: { type: 'number' },
+        syncCloud: { type: 'boolean' },
       },
       required: ['bvid', 'time'],
       additionalProperties: false,
@@ -252,9 +256,23 @@ const TOOLS = [
     },
     _meta: { ui: { visibility: ['app'] } },
   },
+  {
+    name: 'app_get_cloud_history',
+    title: 'Get Cloud Watch History',
+    description: 'Fetch synced Bilibili cross-device watch history.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        max: { type: 'number' },
+        viewAt: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
 ];
 
-async function resolveVideoPayload({ bvid, cid, qn, preferDash }) {
+async function resolveVideoPayload({ bvid, cid, qn, preferDash, startTime }) {
   const target = (await bili.parseVideoInput(bvid)) || { bvid };
   const info = await bili.getVideoInfo(target);
   const chosenCid = Number(cid || info.cid || info.pages[0]?.cid);
@@ -269,14 +287,18 @@ async function resolveVideoPayload({ bvid, cid, qn, preferDash }) {
       : '';
 
   const prev = storage.getHistory().find((h) => h.bvid === info.bvid);
+  const explicitStart = Number(startTime || 0);
   const resumeTime =
-    prev && prev.cid === chosenCid && prev.progress > 5 && prev.progress < info.duration - 5
-      ? prev.progress
-      : 0;
+    explicitStart > 5 && explicitStart < info.duration - 5
+      ? explicitStart
+      : prev && prev.cid === chosenCid && prev.progress > 5 && prev.progress < info.duration - 5
+        ? prev.progress
+        : 0;
 
   const activePage = info.pages.find((p) => p.cid === chosenCid);
   const history = storage.recordHistory({
     bvid: info.bvid,
+    aid: info.aid,
     cid: chosenCid,
     mid: info.mid,
     title: info.title,
@@ -462,7 +484,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case 'app_save_progress': {
         const updated = storage.updateProgress(args.bvid, args.cid, args.time, args.duration);
-        return okResult('progress saved', { updated, history: storage.getHistory() });
+        let cloudSynced = false;
+        const shouldSync =
+          storage.getSettings().syncCloudHistory &&
+          bili.getAuthStatus().loggedIn &&
+          args.syncCloud !== false;
+        if (shouldSync) {
+          const aid = Number(args.aid || updated?.aid || 0);
+          const cid = Number(args.cid || updated?.cid || 0);
+          if (aid > 0 && cid > 0) {
+            try {
+              const r = await bili.reportHistoryProgress({ aid, cid, progress: args.time });
+              cloudSynced = r.synced;
+            } catch {
+              // cloud sync failure is non-fatal
+            }
+          }
+        }
+        return okResult('progress saved', { updated, history: storage.getHistory(), cloudSynced });
       }
 
       case 'app_qr_generate': {
@@ -536,6 +575,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'app_get_subtitles': {
         const subs = await bili.getSubtitles(args.bvid, args.cid, args.lan || '');
         return okResult(`subtitles ${subs.cues.length}`, subs);
+      }
+
+      case 'app_get_cloud_history': {
+        const res = await bili.getCloudHistory({
+          max: args.max || 0,
+          viewAt: args.viewAt || 0,
+        });
+        return okResult(`cloud history ${res.items.length}`, res);
       }
 
       default:
