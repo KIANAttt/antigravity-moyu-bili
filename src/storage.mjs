@@ -42,6 +42,7 @@ export class Storage {
     this.sessionFile = path.join(this.dataDir, 'session.json');
     this.settingsFile = path.join(this.dataDir, 'settings.json');
     this.historyFile = path.join(this.dataDir, 'history.json');
+    this.playbackFile = path.join(this.dataDir, 'playback.json');
   }
 
   readJson(filePath, fallback) {
@@ -158,6 +159,7 @@ export class Storage {
     const idx = list.findIndex((x) => x.bvid === bvid);
     const progress = Math.max(0, Math.floor(Number(time) || 0));
     const dur = Math.max(0, Math.floor(Number(duration) || 0));
+    let updated = null;
     if (idx >= 0) {
       list[idx] = {
         ...list[idx],
@@ -167,7 +169,60 @@ export class Storage {
         updatedAt: Date.now(),
       };
       this.writeJsonAtomic(this.historyFile, list);
-      return list[idx];
+      updated = list[idx];
+    }
+    const last = this.getLastPlayback();
+    if (last && last.bvid === bvid) {
+      this.saveLastPlayback({
+        cid: cid || last.cid,
+        progress,
+        duration: dur || last.duration,
+      });
+    }
+    return updated;
+  }
+
+  getLastPlayback() {
+    const p = this.readJson(this.playbackFile, null);
+    if (!p || typeof p !== 'object' || !p.bvid) return null;
+    return {
+      bvid: String(p.bvid),
+      aid: Number(p.aid || 0),
+      cid: Number(p.cid || 0),
+      mid: Number(p.mid || 0),
+      title: String(p.title || p.bvid),
+      owner: String(p.owner || ''),
+      duration: Number(p.duration || 0),
+      progress: Number(p.progress || 0),
+      updatedAt: Number(p.updatedAt || 0),
+    };
+  }
+
+  saveLastPlayback(patch) {
+    if (!patch || typeof patch !== 'object') return this.getLastPlayback();
+    const prev = this.getLastPlayback();
+    const base = prev && (!patch.bvid || prev.bvid === patch.bvid) ? prev : {};
+    const next = {
+      bvid: String(patch.bvid || base.bvid || ''),
+      aid: Number(patch.aid ?? base.aid ?? 0),
+      cid: Number(patch.cid ?? base.cid ?? 0),
+      mid: Number(patch.mid ?? base.mid ?? 0),
+      title: String(patch.title ?? base.title ?? ''),
+      owner: String(patch.owner ?? base.owner ?? ''),
+      duration: Number(patch.duration ?? base.duration ?? 0),
+      progress: Math.max(0, Math.floor(Number(patch.progress ?? base.progress ?? 0))),
+      updatedAt: Date.now(),
+    };
+    if (!next.bvid) return null;
+    this.writeJsonAtomic(this.playbackFile, next);
+    return next;
+  }
+
+  clearLastPlayback() {
+    try {
+      if (fs.existsSync(this.playbackFile)) fs.unlinkSync(this.playbackFile);
+    } catch {
+      // ignore unlink errors
     }
     return null;
   }

@@ -270,6 +270,13 @@ const TOOLS = [
     },
     _meta: { ui: { visibility: ['app'] } },
   },
+  {
+    name: 'app_clear_playback',
+    title: 'Clear Last Playback State',
+    description: 'Clear saved cross-conversation resume state.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
 ];
 
 async function resolveVideoPayload({ bvid, cid, qn, preferDash, startTime }) {
@@ -305,6 +312,17 @@ async function resolveVideoPayload({ bvid, cid, qn, preferDash, startTime }) {
     owner: info.owner,
     duration: activePage?.duration || info.duration,
     durationText: activePage?.durationText || info.durationText,
+    progress: resumeTime,
+  });
+
+  storage.saveLastPlayback({
+    bvid: info.bvid,
+    aid: info.aid,
+    cid: chosenCid,
+    mid: info.mid,
+    title: info.title,
+    owner: info.owner,
+    duration: activePage?.duration || info.duration,
     progress: resumeTime,
   });
 
@@ -419,6 +437,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           auth,
           settings,
           history,
+          lastPlayback: storage.getLastPlayback(),
           tab:
             args.tab ||
             (args.mid ? 'channel' : args.query || args.bvid ? 'search' : 'history'),
@@ -464,6 +483,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           auth: bili.getAuthStatus(),
           settings: storage.getSettings(),
           history: storage.getHistory(),
+          lastPlayback: storage.getLastPlayback(),
         });
       }
 
@@ -583,6 +603,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           viewAt: args.viewAt || 0,
         });
         return okResult(`cloud history ${res.items.length}`, res);
+      }
+
+      case 'app_clear_playback': {
+        storage.clearLastPlayback();
+        return okResult('playback cleared', { lastPlayback: null });
       }
 
       default:

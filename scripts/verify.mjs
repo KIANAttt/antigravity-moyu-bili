@@ -49,7 +49,7 @@ try {
   assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.title, 'Build Logs');
 
   const appOnlyTools = toolsList.tools.filter((t) => t.name.startsWith('app_'));
-  assert.equal(appOnlyTools.length, 15, 'expected 15 app_* tools');
+  assert.equal(appOnlyTools.length, 16, 'expected 16 app_* tools');
   for (const t of appOnlyTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must have visibility: ["app"]`);
   }
@@ -117,6 +117,26 @@ try {
   console.log(
     `[verify] app_get_subtitles passed (tracks=${subRes.structuredContent.tracks.length}, cues=${subRes.structuredContent.cues.length})`,
   );
+
+  const saveRes = await client.callTool({
+    name: 'app_save_progress',
+    arguments: {
+      bvid: firstItem.bvid,
+      cid: playRes.structuredContent.cid,
+      time: 42,
+      duration: 300,
+      syncCloud: false,
+    },
+  });
+  assert.ok(!saveRes.isError, 'app_save_progress succeeds');
+
+  const reopenRes = await client.callTool({ name: 'open_build_logs', arguments: {} });
+  assert.equal(reopenRes.structuredContent?.lastPlayback?.bvid, firstItem.bvid, 'lastPlayback restores bvid');
+  assert.equal(reopenRes.structuredContent?.lastPlayback?.progress, 42, 'lastPlayback restores progress');
+
+  const clearRes = await client.callTool({ name: 'app_clear_playback', arguments: {} });
+  assert.equal(clearRes.structuredContent?.lastPlayback, null, 'app_clear_playback clears state');
+  console.log('[verify] cross-conversation lastPlayback resume/clear checks passed');
 } finally {
   await client.close().catch(() => {});
   fs.rmSync(tmpDataDir, { recursive: true, force: true });

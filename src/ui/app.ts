@@ -309,7 +309,10 @@ rootEl.innerHTML = `
           </div>
         </div>
       </div>
-      <div id="now-title" class="now-title"></div>
+      <div class="now-title-bar">
+        <div id="now-title" class="now-title"></div>
+        <button id="btn-close-player" class="pill-btn close-player-btn" title="Close player &amp; clear resume">×</button>
+      </div>
     </div>
 
     <div id="fav-bar" class="subpanel-bar hidden">
@@ -419,6 +422,7 @@ const el = {
   btnMute: document.getElementById('btn-mute') as HTMLButtonElement,
   volSlider: document.getElementById('vol-slider') as HTMLInputElement,
   nowTitle: document.getElementById('now-title')!,
+  btnClosePlayer: document.getElementById('btn-close-player') as HTMLButtonElement,
   favBar: document.getElementById('fav-bar')!,
   favSelect: document.getElementById('fav-select') as HTMLSelectElement,
   btnFavReload: document.getElementById('btn-fav-reload') as HTMLButtonElement,
@@ -937,22 +941,49 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
   el.video.src = play.videoUrl;
 
   const onReady = () => {
-    if (resumeTime > 0 && resumeTime < (el.video.duration || info.duration) - 5) {
+    const dur = el.video.duration || info.duration || 0;
+    if (resumeTime > 0 && (dur === 0 || resumeTime < dur - 5)) {
       el.video.currentTime = resumeTime;
       syncDashAudio(true);
+      updateSubtitleProgress(resumeTime);
+      const pct = dur > 0 ? Math.min(100, (resumeTime / dur) * 100) : 0;
+      el.progressFill.style.width = `${pct}%`;
+      el.timeLabel.textContent = `${fmtTime(resumeTime)} / ${fmtTime(dur)}`;
     }
     if (autoPlay && !state.bossMode) {
       el.video.play().catch((err) => {
         setStatus(`click play to start (${err?.message || 'autoplay blocked'})`);
       });
+    } else if (!autoPlay) {
+      setStatus(`resumed ${info.bvid} @${fmtTime(resumeTime)} (paused · Space to play)`);
     }
     updatePlayButtonLabel();
   };
 
   el.video.addEventListener('loadedmetadata', onReady, { once: true });
-  setStatus(`loaded ${info.bvid} (${play.mode} ${play.quality})`);
+  setStatus(
+    autoPlay
+      ? `loaded ${info.bvid} (${play.mode} ${play.quality})`
+      : `restoring ${info.bvid} @${fmtTime(resumeTime)}...`,
+  );
   renderAudioTicker();
   renderList();
+}
+
+async function resumeLastPlayback(last: { bvid: string; cid?: number; progress?: number }) {
+  try {
+    const resolved = await callServer<ResolvedVideo>('app_resolve_video', {
+      bvid: last.bvid,
+      cid: last.cid || undefined,
+      qn: state.settings.preferQuality,
+      preferDash: state.settings.preferQuality >= 80,
+      startTime: last.progress || 0,
+    });
+    if (state.current) return;
+    applyResolvedVideo(resolved, false);
+  } catch {
+    // non-fatal if last video is unavailable
+  }
 }
 
 async function playVideo(bvid: string, cid?: number, sourceTab?: TabKey, startTime?: number) {
@@ -1368,12 +1399,17 @@ function applyInitialPayload(payload: any) {
     setStatus(payload.initError, true);
   } else if (payload.initialVideo) {
     applyResolvedVideo(payload.initialVideo, true);
-  } else if (payload.channelMid) {
-    loadChannel(Number(payload.channelMid), { page: 1, append: false, switchTab: true });
-  } else if (state.tab !== 'search') {
-    loadTab(state.tab, true);
   } else {
-    setStatus('ready · Esc panic · C cc · M mute');
+    if (payload.channelMid) {
+      loadChannel(Number(payload.channelMid), { page: 1, append: false, switchTab: true });
+    } else if (state.tab !== 'search') {
+      loadTab(state.tab, true);
+    } else {
+      setStatus('ready · Esc panic · C cc · M mute');
+    }
+    if (payload.lastPlayback?.bvid && !state.current) {
+      resumeLastPlayback(payload.lastPlayback);
+    }
   }
 }
 
@@ -1728,7 +1764,25 @@ el.logList.addEventListener('click', async (e) => {
   }
 });
 
-// Auto-dim on mouse leave
+el.btnClosePlayer.addEventListener('click', async () => {
+  await saveProgress(true);
+  stopMediaPlayback(true);
+  state.current = null;
+  state.subCues = [];
+  state.subTracks = [];
+  state.subActiveIdx = -1;
+  el.playerSection.classList.add('hidden');
+  renderActiveSubtitle();
+  renderList();
+  try {
+    await callServer('app_clear_playback');
+  } catch {
+    // non-fatal
+  }
+  setStatus('player closed');
+});
+
+// Auto-dim on mouse leave & flush progress on conversation switch
 document.addEventListener('mouseleave', () => {
   if (state.settings.autoHideOnLeave) {
     el.videoStage.classList.add('auto-dim');
@@ -1736,6 +1790,12 @@ document.addEventListener('mouseleave', () => {
 });
 document.addEventListener('mouseenter', () => {
   el.videoStage.classList.remove('auto-dim');
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveProgress(true);
+});
+window.addEventListener('pagehide', () => {
+  saveProgress(true);
 });
 
 // Global keyboard shortcuts

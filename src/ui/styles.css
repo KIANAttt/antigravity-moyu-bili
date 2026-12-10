@@ -443,20 +443,41 @@ iframe.stealth-iframe {
   cursor: pointer;
 }
 
+.now-title-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px 3px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-1);
+}
+
 .now-title {
-  padding: 3px 8px 4px;
+  flex: 1;
+  min-width: 0;
   font-size: 11px;
   color: var(--fg-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-top: 1px solid var(--border);
-  background: var(--bg-1);
 }
 
 .now-title strong {
   color: var(--fg-0);
   font-weight: 500;
+}
+
+.close-player-btn {
+  flex-shrink: 0;
+  padding: 0 5px;
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.close-player-btn:hover {
+  color: var(--err);
 }
 
 .owner-link {
