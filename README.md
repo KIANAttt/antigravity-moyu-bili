@@ -1,33 +1,158 @@
-# antigravity-moyu-bili (Build Logs v0.2)
+<div align="center">
 
-> 伪装成 **Build Logs** 的 Antigravity 侧边栏 B 站摸鱼 & AI 辅助看视频插件（基于 MCP Apps 协议）。  
-> *Stealth Bilibili viewer plugin for Antigravity IDE, disguised as a dark monospace Build Logs monitor in the side pane — featuring AI transcript summaries, multi-skin live boss logs, and two-way cloud sync.*
+<img src="./docs/images/hero-banner.jpg" alt="Build Logs — Stealth Bilibili MCP App for Antigravity" width="100%" />
 
-当你工位背对或侧对门口、直接打开 B 站网页亮白底 + 鲜艳封面太过显眼时，可以把播放器直接融进 **Antigravity 右侧边栏（`aux_pane`）**，继承编辑器暗色主题与等宽字体，支持无图纯文字推荐/搜索/热评、画面降饱和压暗、纯音频假日志、动态老板键、跨端云同步以及 **一键让 AI 总结当前视频字幕**。
+<br />
+<br />
+
+# `>_` Build Logs (`antigravity-moyu-bili`)
+
+**伪装成编译日志的 Antigravity 侧边栏 B 站摸鱼 & AI 辅助看视频插件**  
+*A stealth Bilibili viewer disguised as a dark monospace Build Logs monitor inside Antigravity's side pane — featuring one-click AI transcript summaries, multi-skin live boss logs, and two-way cloud sync.*
+
+<p>
+  <a href="https://github.com/KIANAttt/antigravity-moyu-bili/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/version-v0.2.0-569c77?style=flat-square" alt="Version v0.2.0" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-4f5b66?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Antigravity-MCP%20App%20(ui%3A%2F%2F)-2b3137?style=flat-square" alt="Antigravity MCP App" />
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" />
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-24292e?style=flat-square" alt="Cross Platform" />
+</p>
+
+<p>
+  <a href="#-界面预览">界面预览</a> ·
+  <a href="#-核心亮点">核心亮点</a> ·
+  <a href="#-30-秒快速安装">快速安装</a> ·
+  <a href="#-快捷键速查">快捷键</a> ·
+  <a href="#-技术架构">技术架构</a> ·
+  <a href="#-roadmap">Roadmap</a>
+</p>
+
+</div>
+
+<details>
+<summary><b>English Overview (Click to expand)</b></summary>
+
+**Build Logs** (`antigravity-moyu-bili`) is a low-profile **Antigravity MCP App** (`aux_pane`) that turns Bilibili browsing into a dark, monospace developer log viewer inside your IDE side pane:
+
+- **Zero Visual Tell**: Inherits Antigravity host theme tokens, renders all video feeds, search results, and comments as plain-text log lines with **zero thumbnails or avatars**, and lets you tune opacity, brightness, saturation (`25%` default), and auto-dim on mouse leave.
+- **One-Click AI Transcript Summary (`[sum]`)**: Sends official Bilibili CC/AI subtitles directly to the Antigravity chat via `app.sendMessage()` for instant timestamped takeaways.
+- **Live Multi-Skin Boss Mode (`Esc` / `` ` ``)**: Pauses & mutes instantly while streaming live-timestamped logs across 3 hot-swappable skins (`1:build`, `2:k8s`, `3:git`).
+- **Full Bilibili Workflow**: Recommended feed (`REC`), keyword/BV/URL/short-link search (`SEARCH`), uploader channel pages & auto-next (`CHAN`), official CC/AI subtitles (`SUBS` + high-contrast wrapped bar), monochrome comments (`CMTS`), QR login (`FEED` / `QUEUE` / `SAVED` / 1080P DASH), two-way cloud watch history (`HIST`), and paused cross-conversation auto-resume.
+
+</details>
 
 ---
 
-## 核心特性
+## 💡 为什么做这个插件？
 
-- **开发日志风纯暗界面**：自动继承 Antigravity 宿主主题变量，无任何 B 站品牌色与亮白背景。
-- **一键 AI 读字幕总结（`[sum]`）**：一键将当前视频标题、UP 主与官方 CC/AI 字幕时间轴发往 Antigravity 主对话框，快速提炼核心结论与带时间戳重点章节（兼顾提效与伪装）。
-- **动态老板键 + 3 套伪装皮肤（`Esc` / `` ` ``）**：
-  - 一键**暂停 + 静音**并切换成持续滚动、带闪烁终端光标的实时伪装日志；
-  - 支持按 `1` / `2` / `3`（或面板右上角按钮）实时切换 **Build Logs（编译测试）** / **K8s Pod Logs** / **Git Diff** 三套皮肤。
-- **无图纯文本刷视频与看热评**：
-  - **首页推荐流（`REC`）** + **关键词/BV/短链搜索（`SEARCH`）** + **暗色纯文字评论区（`CMTS`）**：支持热评/最新切换、楼中楼与点击作者进主页，全程无图无头像。
-- **隐身显示调优（`[cfg]`）**：
-  - 实时调节画面**透明度**、**亮度**、**饱和度（默认 25%，可拉至 0% 纯黑白）**、**播放器高度**。
-  - **鼠标移出自动暗化（`auto-dim leave`）**：指针离开侧边栏区域时画面自动变暗至几乎不可见。
-  - **纯音频假日志模式（`[audio]` / `A` 键）**：隐藏视频画面、保留音频播放，显示滚动构建日志。
-- **UP 主频道主页（`CHAN`）与连播**：点击任意视频或评论里的作者名、或搜索 `space.bilibili.com/UID` / `uid:123456`，即可浏览 UP 主全部投稿（支持排序、筛选、`▶ play all` 与 `next` 自动连播）。
-- **官方 CC / AI 外挂字幕（`C` 键 / `SUBS`）**：零本地算力秒加载，默认启用高对比换行字幕条（15px，右上角带 `-`/`+` 快捷字号调节），支持在 **下方字幕条 / 画面内叠字 / `SUBS` 完整时间轴** 间随时切换。
-- **跨端云同步历史（`HIST`）与切会话自动恢复**：登录后支持双向同步网页端/手机 App 历史记录与断点（`[cfg]` 可关闭 `sync-cloud`）；切换 Antigravity 会话再打开时自动回挂上次播放进度并保持安全暂停，按 `Space` 继续。
-- **快捷交互与独立音量**：控制栏自带 **`like`** / **`+q`**（稍后再看）、静音键（`vol 35%`）与独立音量滑块（`M` 静音、`↑`/`↓` 或滚轮微调）。
+如果你的工位**背对或侧对门口**，在网页端打开 B 站往往会立刻暴露：
+
+* ❌ **亮白底色 + 粉色特征 + 花哨大封面**，十米外余光一扫就能认出来；
+* ❌ 网页端体积大、推荐卡片闪烁，切屏手忙脚乱还容易漏声音；
+* ❌ 看到一半的长视频想快速抓重点，还得来回切窗口复制字幕。
+
+**Build Logs** 直接把 B 站揉进你本来就在用的 **Antigravity 右侧边栏（`aux_pane`）**——纯暗色等宽字体、默认去图无封面、画面压暗降饱和，既能低调摸鱼听播客，也能一键把字幕丢给 AI 提炼重点。
 
 ---
 
-## 架构概览
+## 🖼 界面预览
+
+### 1. Antigravity 侧边栏完整形态 + 一键 `[sum]` AI 字幕总结
+> 左侧主对话区接收 `[sum]` 发来的官方字幕并生成带时间戳重点总结；右侧边栏内嵌低饱和紧凑视频窗、高对比换行字幕条、独立音量控制与纯文本日志列表。
+
+<p align="center">
+  <img src="./docs/images/showcase-overview.png" alt="Antigravity Side Pane & AI Summary Showcase" width="100%" />
+</p>
+
+### 2. 动态老板键 + 3 套伪装皮肤（`Esc` / `` ` `` 秒切，按 `1` / `2` / `3` 切换）
+> 按下老板键瞬间**暂停 + 静音**，并进入每 2.2 秒自动追加真实时间戳日志、带闪烁终端光标 `_` 的动态伪装屏，在 **Build Logs / K8s Pod Logs / Git Diff** 间秒切。
+
+<p align="center">
+  <img src="./docs/images/showcase-boss-skins.png" alt="Dynamic Boss Mode with 3 Skins" width="100%" />
+</p>
+
+### 3. 纯音频假日志 `[audio]` · 可跳转字幕流 `SUBS` · 隐身调优 `[cfg]` · 暗色热评 `CMTS`
+> 切到纯音频模式后视频画面隐藏为动态编译心跳，搭配下方字幕条看文字听视频；评论区去掉所有头像与表情包，伪装成 GitHub Issue 讨论流。
+
+<p align="center">
+  <img src="./docs/images/showcase-stealth-modes.png" alt="Audio-Only Mode, Clickable Subtitles, Stealth Config, and Monochrome Comments" width="100%" />
+</p>
+
+---
+
+## ✨ 核心亮点
+
+| 维度 | 能力说明 |
+| :--- | :--- |
+| **🕵️ 极致伪装** | 自动继承 Antigravity 深色主题变量；所有列表与热评纯文本展示、**零封面零头像**；`[cfg]` 支持透明度、亮度、饱和度（默认 25%）、高度调节与**鼠标移出自动变暗（`auto-dim leave`）** |
+| **🚨 动态老板键** | `Esc` / `` ` `` / 双击顶栏瞬间暂停静音，自动滚动真实时间戳日志 + 闪烁光标；老板模式下按 `1` / `2` / `3` 切换 **`Build Logs` / `K8s Pod Logs` / `Git Diff`** |
+| **🤖 AI 字幕总结** | 控制栏点击 **`sum`**，自动提取官方 CC / AI 字幕时间轴发给 Antigravity 主对话框，3 秒总结核心要点与章节 |
+| **📝 高可读字幕** | 零本地算力秒拉官方 CC/AI 字幕；支持 **独立高对比换行字幕条（默认 15px，带 `-`/`+` 快捷缩放）** / **画面内叠字** / **`SUBS` 全集点击跳转时间轴**（按 `C` 切换） |
+| **📺 完整 B 站流** | 支持 **`REC` 首页推荐**、**`SEARCH` 关键词/BV/av/短链直达**、**`CHAN` UP 主频道主页与 `▶ play all` 连播**、**`CMTS` 热评与楼中楼**、一键 **`like`** 与 **`+q`** |
+| **☁️ 跨端与续播** | 灰阶低反光二维码扫码登录解锁 **`FEED` 动态 / `QUEUE` 稍后再看 / `SAVED` 收藏夹 / 1080P DASH**；`HIST` 双向同步网页/手机端进度；**切换 Antigravity 会话再打开自动恢复上次位置（安全暂停）** |
+
+---
+
+## ⚡ 30 秒快速安装
+
+> 前置条件：**Node.js >= 20** & **Antigravity**（支持 MCP Apps `ui://` 与 `aux_pane`）
+
+### Windows (PowerShell)
+
+```powershell
+git clone https://github.com/KIANAttt/antigravity-moyu-bili.git; cd antigravity-moyu-bili; npm.cmd install; npm.cmd run install-plugin
+```
+
+### macOS / Linux
+
+```bash
+git clone https://github.com/KIANAttt/antigravity-moyu-bili.git && cd antigravity-moyu-bili && npm install && npm run install-plugin
+```
+
+`install-plugin` 会自动构建单文件前端 `dist/app.html` 与服务端 `dist/server.mjs`，并将其安装到 `~/.gemini/config/plugins/build-logs/`。
+
+<details>
+<summary>手动安装或开发者验证命令（点击展开）</summary>
+
+```bash
+# 手动克隆到 Antigravity 全局插件目录并构建
+git clone https://github.com/KIANAttt/antigravity-moyu-bili.git ~/.gemini/config/plugins/build-logs
+cd ~/.gemini/config/plugins/build-logs
+npm install
+npm run build
+
+# 运行端到端验证（MCP 协议 + 实网搜索 + 本地 Range 流代理 + 频道/评论/续播校验）
+npm run verify
+```
+
+</details>
+
+### 打开方式
+
+1. **侧边栏直接打开（最隐蔽）**：在 Antigravity 右侧边栏右上角 **`+`** 菜单中选择 **Build Logs**。
+2. **对话联动打开**：在主对话框直接输入：
+   * `打开 Build Logs`
+   * `在 Build Logs 里搜一下 xxx`
+   * `用 Build Logs 打开 BVxxxxxxxxxx`
+
+---
+
+## ⌨️ 快捷键速查
+
+| 快捷键 / 操作 | 功能 |
+| :--- | :--- |
+| `Esc` / `` ` `` / 双击顶栏 | 切换动态老板键假日志界面（立即暂停并静音） |
+| `1` / `2` / `3`（老板模式下） | 切换老板键皮肤：`Build Logs` / `K8s Pod Logs` / `Git Diff` |
+| `A` | 切换纯音频模式（隐藏画面，显示构建日志流） |
+| `C` | 切换外挂字幕模式（下方字幕条 / 画面叠字 / 关闭） |
+| `M` | 静音 / 取消静音（默认低音量 `35%` 并本地记忆） |
+| `Space` | 播放 / 暂停 |
+| `←` / `→` | 快退 / 快进 5 秒 |
+| `↑` / `↓` / 画面区滚轮 | 微调音量 ±5% |
+
+---
+
+## 🏗 技术架构
 
 ```mermaid
 flowchart LR
@@ -38,66 +163,54 @@ flowchart LR
     PROXY <-->|Stream Pipe| BILI
 ```
 
+### 工程实现亮点
+
+1. **单文件内嵌 MCP App（`ui://build-logs/app.html`）**：通过 `esbuild` 将 TypeScript 与 CSS 打包为单一自包含 HTML 文档，零外部脚本依赖，严格遵循宿主沙箱 CSP 策略。
+2. **本地鉴权 HTTP Range 媒体代理**：仅监听 `127.0.0.1` 随机端口，附带 24 字节随机 Session Token 校验与 B 站 `Referer` 注入，原生支持 `206 Partial Content` 分片拖拽、备用 CDN 自动回退，以及 1080P DASH 音画双流同步。
+3. **B 站 WBI 签名与游客容错**：内置 `finger/spi` 浏览器指纹获取与 WBI 动态密钥签名；游客态 UP 主频道接口自动在 `arc/search` 与 `recArchivesByKeywords` 间回退并刷新指纹防风控。
+
 ---
 
-## 安装与使用
+## 📂 项目结构
 
-### 一键克隆并安装到 Antigravity（推荐）
-
-**Windows (PowerShell)：**
-```powershell
-git clone https://github.com/KIANAttt/antigravity-moyu-bili.git; cd antigravity-moyu-bili; npm.cmd install; npm.cmd run install-plugin
+```text
+antigravity-moyu-bili/
+├── plugin.json                 # Antigravity 插件清单
+├── mcp_config.json             # MCP Server (stdio) 启动配置
+├── assets/logo.svg             # 插件图标
+├── skills/build-logs/          # 对话触发 Skill
+├── docs/images/                # README 封面与界面展示图
+├── src/
+│   ├── server.mjs              # MCP Server、ui:// 资源与 20+ 工具注册
+│   ├── bili.mjs                # B 站 WBI 签名、推荐/搜索/频道/字幕/热评/云历史 API
+│   ├── proxy.mjs               # 本地 127.0.0.1 HTTP Range 媒体流代理
+│   ├── storage.mjs             # 登录态、隐身配置、历史与跨会话续播持久化
+│   └── ui/
+│       ├── app.ts              # MCP App 单文件交互逻辑
+│       └── styles.css          # 暗色等宽日志样式
+└── scripts/
+    ├── build.mjs               # esbuild 单文件打包脚本
+    ├── verify.mjs              # MCP 协议 + 实网 API + 代理流自动化验证
+    └── install-plugin.mjs      # 跨平台一键构建与安装脚本
 ```
 
-**macOS / Linux：**
-```bash
-git clone https://github.com/KIANAttt/antigravity-moyu-bili.git && cd antigravity-moyu-bili && npm install && npm run install-plugin
-```
+---
 
-> 要求 **Node.js >= 20**。`install-plugin` 会自动构建单文件前端 `dist/app.html` 与服务端 `dist/server.mjs`，并安装到 `~/.gemini/config/plugins/build-logs/`。
+## 🗺 Roadmap
 
-### 打开方式
+- [x] **`v0.1.0`** — Build Logs 纯暗界面、本地代理、扫码登录、UP 主频道、官方字幕、双向云历史、跨会话恢复
+- [x] **`v0.2.0`** — 一键 AI 读字幕总结、动态多皮肤老板键、首页推荐流、暗色纯文字热评、点赞 / 稍后再看
+- [ ] **`v0.3.0`** — 贴边独立极简悬浮窗（跨会话不断播）、更多伪装皮肤（Database REPL / Prometheus Metrics）、GitHub Releases 预构建免安装压缩包
 
-1. **侧边栏直接打开（最隐蔽）**：在 Antigravity 右侧边栏右上角 **`+`** 菜单中选择 **Build Logs**。
-2. **对话触发**：直接对 Agent 说：
-   - `打开 Build Logs`
-   - `在 Build Logs 里搜一下 xxx`
-   - `用 Build Logs 打开 BVxxxxxxxxxx`
+> 💬 **想要新的老板键皮肤或功能？** 欢迎提 [Issue](https://github.com/KIANAttt/antigravity-moyu-bili/issues) 许愿；如果这个项目帮到了你，点个 **Star ⭐** 支持一下！
 
 ---
 
-## 快捷键速查
+## 🔒 隐私与免责声明
 
-| 快捷键 / 操作 | 功能 |
-| :--- | :--- |
-| `Esc` / `` ` `` / 双击顶栏 | 切换动态老板键假日志界面（立即暂停并静音） |
-| `1` / `2` / `3`（老板模式下） | 切换老板键皮肤：`Build Logs` / `K8s Pod Logs` / `Git Diff` |
-| `A` | 切换纯音频模式（隐藏画面，显示构建日志流） |
-| `C` | 切换外挂字幕模式（下方字幕条 / 画面叠字 / 关闭） |
-| `M` | 静音 / 取消静音 |
-| `Space` | 播放 / 暂停 |
-| `←` / `→` | 快退 / 快进 5 秒 |
-| `↑` / `↓` / 画面区滚轮 | 微调音量 ±5% |
+- **本地数据隐私**：扫码登录后的 Cookie、个人隐身设置、播放历史与断点恢复状态**仅保存在本机 Antigravity 插件数据目录（`${PLUGIN_DATA}`）**，不会上传到任何第三方服务器。
+- **免责声明**：本项目仅作为 Antigravity MCP Apps（`aux_pane` + `ui://` 资源 + 本地流代理）技术学习与个人低干扰观看工具使用。项目不绕过任何平台付费或 DRM 保护机制，所有视频内容版权归原 UP 主及 Bilibili 平台所有。
 
----
-
-## Roadmap
-
-- [x] `v0.1.0` — Build Logs 纯暗界面、本地代理、扫码登录、UP 主频道、官方字幕、双向云历史、跨会话恢复
-- [x] `v0.2.0` — 一键 AI 读字幕总结、动态多皮肤老板键、首页推荐流、暗色纯文字热评、点赞/稍后再看
-- [ ] `v0.3.0` — 贴边独立极简悬浮窗（跨会话不断播）、更多伪装皮肤（Database REPL / Prometheus Metrics）、发布预构建 Release 包
-
----
-
-## 隐私与安全说明
-
-- 扫码登录后的 Cookie、个人隐身设置与播放历史**仅存储在本地 Antigravity 插件数据目录（`${PLUGIN_DATA}`）**，不会上传到任何第三方服务器。
-- 本地媒体流代理仅绑定在 `127.0.0.1` 随机端口，并通过随机 Session Token 校验与严格 CSP 白名单隔离访问。
-
-## 免责声明
-
-本项目仅作为 Antigravity MCP Apps（`aux_pane` + `ui://` 资源 + 本地流代理）技术学习与个人低干扰观看工具使用。项目不绕过任何平台付费或 DRM 保护机制，所有视频内容版权归原 UP 主及 Bilibili 平台所有。
-
-## 开源协议
+## 📄 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。
