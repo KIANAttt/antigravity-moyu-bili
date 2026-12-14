@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS = {
   volume: 0.35,
   muted: false,
   syncCloudHistory: true,
+  bossTheme: 'build',
 };
 
 function resolveDataDir(argv) {
@@ -122,6 +123,9 @@ export class Storage {
       volume: clampNumber(merged.volume, 0, 1, DEFAULT_SETTINGS.volume),
       muted: Boolean(merged.muted),
       syncCloudHistory: Boolean(merged.syncCloudHistory),
+      bossTheme: ['build', 'k8s', 'git'].includes(merged.bossTheme)
+        ? merged.bossTheme
+        : DEFAULT_SETTINGS.bossTheme,
     };
     this.writeJsonAtomic(this.settingsFile, sanitized);
     return sanitized;

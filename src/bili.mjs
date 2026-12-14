@@ -794,4 +794,146 @@ export class BiliClient {
     });
     return { synced: json.code === 0, code: json.code };
   }
+
+  async getRecommendedFeed(freshIdx = 1) {
+    await this.ensureBuvid();
+    const safeIdx = Math.max(1, Number(freshIdx) || 1);
+    const runRcmd = async (forceRefresh) => {
+      const qs = await this.signWbi(
+        { ps: 20, fresh_idx: safeIdx, fresh_type: 4, feed_version: 'V8' },
+        forceRefresh,
+      );
+      const { json } = await this.fetchJson(
+        `https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?${qs}`,
+      );
+      return json;
+    };
+
+    let json = await runRcmd(false);
+    if (json.code === -412 || json.code === -352 || json.code === -403) {
+      json = await runRcmd(true);
+    }
+    if (json.code !== 0) {
+      throw new Error(`Recommended feed failed (${json.code}): ${json.message || 'error'}`);
+    }
+
+    const raw = Array.isArray(json.data?.item) ? json.data.item : [];
+    const items = raw
+      .filter((it) => it?.bvid && it.goto !== 'ad')
+      .map((it) => ({
+        bvid: it.bvid,
+        aid: Number(it.id || 0),
+        cid: Number(it.cid || 0),
+        mid: Number(it.owner?.mid || 0),
+        title: stripHtmlAndDecode(it.title),
+        owner: stripHtmlAndDecode(it.owner?.name || ''),
+        duration: Number(it.duration || 0),
+        durationText: formatDuration(it.duration || 0),
+        playCount: Number(it.stat?.view || 0),
+      }));
+
+    return { items, freshIdx: safeIdx };
+  }
+
+  async getComments(aid, { mode = 3, next = 0 } = {}) {
+    const oid = Number(aid);
+    if (!oid) throw new Error('Invalid video aid');
+    await this.ensureBuvid();
+    const safeMode = Number(mode) === 2 ? 2 : 3;
+    const safeNext = Math.max(0, Number(next) || 0);
+
+    const runComments = async (forceRefresh) => {
+      const qs = await this.signWbi(
+        { type: 1, oid, mode: safeMode, next: safeNext, ps: 20 },
+        forceRefresh,
+      );
+      const { json } = await this.fetchJson(
+        `https://api.bilibili.com/x/v2/reply/wbi/main?${qs}`,
+      );
+      return json;
+    };
+
+    let json = await runComments(false);
+    if (json.code === -412 || json.code === -352 || json.code === -403) {
+      json = await runComments(true);
+    }
+    if (json.code !== 0) {
+      throw new Error(`Comments failed (${json.code}): ${json.message || 'error'}`);
+    }
+
+    const rawReplies = Array.isArray(json.data?.replies) ? json.data.replies : [];
+    const items = rawReplies.map((r) => ({
+      rpid: String(r.rpid_str || r.rpid || ''),
+      uname: stripHtmlAndDecode(r.member?.uname || 'anon'),
+      mid: Number(r.mid || r.member?.mid || 0),
+      like: Number(r.like || 0),
+      timeDesc: stripHtmlAndDecode(r.reply_control?.time_desc || ''),
+      message: String(r.content?.message || '').trim(),
+      replies: (Array.isArray(r.replies) ? r.replies.slice(0, 2) : []).map((sub) => ({
+        uname: stripHtmlAndDecode(sub.member?.uname || 'anon'),
+        like: Number(sub.like || 0),
+        message: String(sub.content?.message || '').trim(),
+      })),
+    }));
+
+    return {
+      items,
+      next: Number(json.data?.cursor?.next || 0),
+      isEnd: Boolean(json.data?.cursor?.is_end),
+      total: Number(json.data?.cursor?.all_count || items.length),
+    };
+  }
+
+  async checkLiked(aid) {
+    if (!this.getAuthStatus().loggedIn || !aid) return false;
+    try {
+      const { json } = await this.fetchJson(
+        `https://api.bilibili.com/x/web-interface/archive/has/like?aid=${encodeURIComponent(
+          Number(aid),
+        )}`,
+      );
+      return json.code === 0 && Number(json.data) === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  async likeVideo(aid, like = true) {
+    this.requireAuth();
+    const csrf = this.storage.getSession().cookies?.bili_jct || '';
+    if (!csrf) throw new Error('Missing CSRF token; re-login via QR');
+    const body = new URLSearchParams({
+      aid: String(Number(aid)),
+      like: like ? '1' : '2',
+      csrf,
+    });
+    const { json } = await this.fetchJson('https://api.bilibili.com/x/web-interface/archive/like', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (json.code !== 0 && json.code !== 65006) {
+      throw new Error(`Like failed (${json.code}): ${json.message || 'error'}`);
+    }
+    return { liked: Boolean(like), code: json.code };
+  }
+
+  async addToWatchLater(bvid) {
+    this.requireAuth();
+    const csrf = this.storage.getSession().cookies?.bili_jct || '';
+    if (!csrf) throw new Error('Missing CSRF token; re-login via QR');
+    const body = new URLSearchParams({
+      bvid: String(bvid),
+      csrf,
+    });
+    const { json } = await this.fetchJson('https://api.bilibili.com/x/v2/history/toview/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (json.code !== 0) {
+      throw new Error(`Add to watch later failed (${json.code}): ${json.message || 'error'}`);
+    }
+    return { added: true, code: json.code };
+  }
 }

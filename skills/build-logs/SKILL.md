@@ -12,5 +12,5 @@ When the user asks to open **Build Logs**, open the stealth/摸鱼 Bilibili play
    - `bvid`: when the user gives a BV id, av id, or video URL.
    - `mid`: when the user gives an uploader UID or `space.bilibili.com/<uid>` channel URL.
    - `query`: when the user asks to search for a topic, keyword, or `space.bilibili.com/<uid>`.
-   - `tab`: `"search"` | `"feed"` | `"toview"` | `"fav"` | `"channel"` | `"subs"` | `"history"` when the user asks for a specific section (e.g., 动态 -> `"feed"`, 稍后再看 -> `"toview"`, 收藏夹 -> `"fav"`, 频道 -> `"channel"`, 字幕 -> `"subs"`, 历史 -> `"history"`).
+   - `tab`: `"rcmd"` | `"search"` | `"feed"` | `"toview"` | `"fav"` | `"channel"` | `"subs"` | `"comments"` | `"history"` when the user asks for a specific section (e.g., 首页推荐 -> `"rcmd"`, 动态 -> `"feed"`, 稍后再看 -> `"toview"`, 收藏夹 -> `"fav"`, 频道 -> `"channel"`, 字幕 -> `"subs"`, 评论 -> `"comments"`, 历史 -> `"history"`).
 3. Keep your reply brief and understated.

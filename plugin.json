@@ -1,7 +1,7 @@
 {
   "name": "build-logs",
   "displayName": "Build Logs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compact dark-themed build log and stealth Bilibili media monitor in the side pane with instant log disguise.",
   "author": {
     "name": "KIANAttt",

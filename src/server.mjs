@@ -56,7 +56,7 @@ const TOOLS = [
         mid: { type: 'number', description: 'Optional uploader UID to open in channel view' },
         tab: {
           type: 'string',
-          enum: ['search', 'feed', 'toview', 'fav', 'channel', 'subs', 'history'],
+          enum: ['rcmd', 'search', 'feed', 'toview', 'fav', 'channel', 'subs', 'comments', 'history'],
           description: 'Optional initial tab to open',
         },
       },
@@ -96,6 +96,7 @@ const TOOLS = [
         volume: { type: 'number' },
         muted: { type: 'boolean' },
         syncCloudHistory: { type: 'boolean' },
+        bossTheme: { type: 'string', enum: ['build', 'k8s', 'git'] },
       },
       additionalProperties: false,
     },
@@ -277,6 +278,64 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     _meta: { ui: { visibility: ['app'] } },
   },
+  {
+    name: 'app_get_rcmd',
+    title: 'Get Recommended Videos',
+    description: 'Fetch Bilibili homepage recommended video feed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        freshIdx: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_get_comments',
+    title: 'Get Video Comments',
+    description: 'Fetch hot or latest monochrome comments for a video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        aid: { type: 'number' },
+        mode: { type: 'number' },
+        next: { type: 'number' },
+      },
+      required: ['aid'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_like_video',
+    title: 'Like or Unlike Video',
+    description: 'Toggle like status on a Bilibili video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        aid: { type: 'number' },
+        like: { type: 'boolean' },
+      },
+      required: ['aid', 'like'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'app_add_toview',
+    title: 'Add Video to Watch Later',
+    description: 'Add a Bilibili video to the watch later queue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bvid: { type: 'string' },
+      },
+      required: ['bvid'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
 ];
 
 async function resolveVideoPayload({ bvid, cid, qn, preferDash, startTime }) {
@@ -326,10 +385,13 @@ async function resolveVideoPayload({ bvid, cid, qn, preferDash, startTime }) {
     progress: resumeTime,
   });
 
+  const liked = await bili.checkLiked(info.aid).catch(() => false);
+
   return {
     info,
     cid: chosenCid,
     resumeTime,
+    liked,
     history,
     play: {
       mode: rawPlay.mode,
@@ -384,7 +446,7 @@ function errResult(message) {
 }
 
 const server = new Server(
-  { name: 'build-logs-mcp', version: '0.1.0' },
+  { name: 'build-logs-mcp', version: '0.2.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -608,6 +670,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'app_clear_playback': {
         storage.clearLastPlayback();
         return okResult('playback cleared', { lastPlayback: null });
+      }
+
+      case 'app_get_rcmd': {
+        const rcmd = await bili.getRecommendedFeed(args.freshIdx || 1);
+        return okResult(`rcmd ${rcmd.items.length}`, rcmd);
+      }
+
+      case 'app_get_comments': {
+        const cmts = await bili.getComments(args.aid, {
+          mode: args.mode || 3,
+          next: args.next || 0,
+        });
+        return okResult(`comments ${cmts.items.length}`, cmts);
+      }
+
+      case 'app_like_video': {
+        const res = await bili.likeVideo(args.aid, args.like !== false);
+        return okResult(res.liked ? 'liked' : 'unliked', res);
+      }
+
+      case 'app_add_toview': {
+        const res = await bili.addToWatchLater(args.bvid);
+        return okResult('added to watch later', res);
       }
 
       default:

@@ -49,7 +49,7 @@ try {
   assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.title, 'Build Logs');
 
   const appOnlyTools = toolsList.tools.filter((t) => t.name.startsWith('app_'));
-  assert.equal(appOnlyTools.length, 16, 'expected 16 app_* tools');
+  assert.equal(appOnlyTools.length, 20, 'expected 20 app_* tools');
   for (const t of appOnlyTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must have visibility: ["app"]`);
   }
@@ -137,6 +137,21 @@ try {
   const clearRes = await client.callTool({ name: 'app_clear_playback', arguments: {} });
   assert.equal(clearRes.structuredContent?.lastPlayback, null, 'app_clear_playback clears state');
   console.log('[verify] cross-conversation lastPlayback resume/clear checks passed');
+
+  const rcmdRes = await client.callTool({ name: 'app_get_rcmd', arguments: { freshIdx: 1 } });
+  assert.ok(!rcmdRes.isError, `app_get_rcmd succeeds: ${rcmdRes.content?.[0]?.text}`);
+  assert.ok(rcmdRes.structuredContent?.items?.length > 0, 'rcmd returned video items');
+  console.log(`[verify] app_get_rcmd passed (${rcmdRes.structuredContent.items.length} items)`);
+
+  const cmtRes = await client.callTool({
+    name: 'app_get_comments',
+    arguments: { aid: playRes.structuredContent.info.aid, mode: 3, next: 0 },
+  });
+  assert.ok(!cmtRes.isError, `app_get_comments succeeds: ${cmtRes.content?.[0]?.text}`);
+  assert.ok(Array.isArray(cmtRes.structuredContent?.items), 'comments items array');
+  console.log(
+    `[verify] app_get_comments passed (${cmtRes.structuredContent.items.length} items, total=${cmtRes.structuredContent.total})`,
+  );
 } finally {
   await client.close().catch(() => {});
   fs.rmSync(tmpDataDir, { recursive: true, force: true });

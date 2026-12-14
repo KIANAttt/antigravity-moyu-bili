@@ -88,10 +88,10 @@ button.active {
 
 .tab-btn {
   border: none;
-  padding: 2px 5px;
+  padding: 2px 4px;
   color: var(--fg-1);
-  font-size: 11px;
-  letter-spacing: 0.3px;
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
 }
 
 .tab-btn.active {
@@ -480,6 +480,20 @@ iframe.stealth-iframe {
   color: var(--err);
 }
 
+.title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.title-act-btn {
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--fg-1);
+}
+
 .owner-link {
   border: none;
   padding: 0 2px;
@@ -711,4 +725,96 @@ iframe.stealth-iframe {
 
 .boss-body .hl {
   color: var(--fg-0);
+}
+
+.boss-body .add {
+  color: var(--accent);
+}
+
+.boss-body .del {
+  color: var(--err);
+}
+
+.boss-skins {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@keyframes cursorBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.boss-cursor {
+  display: inline-block;
+  color: var(--accent);
+  font-weight: 700;
+  animation: cursorBlink 1s infinite;
+}
+
+.cmt-card {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cmt-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-2);
+}
+
+.cmt-like {
+  color: var(--accent);
+  font-size: 10.5px;
+}
+
+.cmt-author {
+  color: var(--warn);
+}
+
+.cmt-author.clickable {
+  cursor: pointer;
+}
+
+.cmt-author.clickable:hover {
+  color: var(--fg-0);
+  text-decoration: underline;
+}
+
+.cmt-msg {
+  color: var(--fg-0);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cmt-subs {
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmt-sub {
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--fg-1);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.cmt-sub-user {
+  font-family: var(--mono);
+  color: var(--fg-2);
+  margin-right: 4px;
 }

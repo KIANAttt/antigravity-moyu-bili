@@ -11,6 +11,7 @@ interface AuthState {
 }
 
 type SubtitleMode = 'bar' | 'overlay' | 'off';
+type BossTheme = 'build' | 'k8s' | 'git';
 
 interface StealthSettings {
   opacity: number;
@@ -26,6 +27,7 @@ interface StealthSettings {
   volume: number;
   muted: boolean;
   syncCloudHistory: boolean;
+  bossTheme: BossTheme;
 }
 
 interface VideoListItem {
@@ -58,10 +60,12 @@ interface ResolvedVideo {
     owner: string;
     duration: number;
     durationText: string;
+    desc?: string;
     pages: VideoPage[];
   };
   cid: number;
   resumeTime: number;
+  liked?: boolean;
   history: VideoListItem[];
   play: {
     mode: 'mp4' | 'dash';
@@ -85,7 +89,23 @@ interface SubtitleCue {
   content: string;
 }
 
-type TabKey = 'search' | 'feed' | 'toview' | 'fav' | 'channel' | 'subs' | 'history';
+interface CommentSubReply {
+  uname: string;
+  like: number;
+  message: string;
+}
+
+interface CommentItem {
+  rpid: string;
+  uname: string;
+  mid: number;
+  like: number;
+  timeDesc: string;
+  message: string;
+  replies: CommentSubReply[];
+}
+
+type TabKey = 'rcmd' | 'search' | 'feed' | 'toview' | 'fav' | 'channel' | 'subs' | 'comments' | 'history';
 type ChannelOrder = 'pubdate' | 'click' | 'stow';
 
 const FAKE_TICKER_LINES = [
@@ -97,23 +117,75 @@ const FAKE_TICKER_LINES = [
   ['[lint]', 'eslint --cache: 184 files clean'],
 ];
 
-const BOSS_LOG_HTML = `<span class="dim">$ pnpm run build:watch</span>
-<span class="hl">[17:12:04.118] INFO  workspace:</span> scanning 14 packages in workspace graph
-<span class="hl">[17:12:04.390] INFO  tsc:</span> starting incremental compilation (tsconfig.base.json)
-<span class="ok">[17:12:05.014] PASS  tsc:</span> 0 errors across 312 source files (624ms)
-<span class="hl">[17:12:05.022] INFO  esbuild:</span> bundling target=es2022 platform=node
-  <span class="dim">dist/runtime/server.mjs</span>       <span class="ok">128.4 kb</span>
-  <span class="dim">dist/runtime/worker-pool.mjs</span>   <span class="ok">64.1 kb</span>
-  <span class="dim">dist/client/bundle.html</span>       <span class="ok">182.9 kb</span>
-<span class="hl">[17:12:05.419] INFO  vitest:</span> running unit &amp; integration suites
-  <span class="ok">✓</span> core/transport.test.ts <span class="dim">(18 tests) 41ms</span>
-  <span class="ok">✓</span> core/session-store.test.ts <span class="dim">(9 tests) 27ms</span>
-  <span class="ok">✓</span> proxy/range-stream.test.ts <span class="dim">(14 tests) 63ms</span>
-  <span class="ok">✓</span> schema/manifest.test.ts <span class="dim">(7 tests) 19ms</span>
-<span class="ok">[17:12:05.612] DONE  48 passed (48), 0 failed</span>
-<span class="dim">[17:12:05.615] INFO  watcher:</span> listening for file changes...`;
+const BOSS_SKINS: Record<
+  BossTheme,
+  { header: string; seed: string[]; stream: string[] }
+> = {
+  build: {
+    header: 'Build Logs · workspace-watcher (pid 18492)',
+    seed: [
+      '<span class="dim">$ pnpm run build:watch</span>',
+      '<span class="hl">INFO  workspace:</span> scanning 14 packages in workspace graph',
+      '<span class="hl">INFO  tsc:</span> starting incremental compilation (tsconfig.base.json)',
+      '<span class="ok">PASS  tsc:</span> 0 errors across 312 source files (624ms)',
+      '<span class="hl">INFO  esbuild:</span> bundling target=es2022 platform=node',
+      '  <span class="dim">dist/runtime/server.mjs</span>       <span class="ok">128.4 kb</span>',
+      '  <span class="dim">dist/client/bundle.html</span>       <span class="ok">182.9 kb</span>',
+      '<span class="ok">  ✓</span> core/transport.test.ts <span class="dim">(18 tests) 41ms</span>',
+      '<span class="ok">  ✓</span> proxy/range-stream.test.ts <span class="dim">(14 tests) 63ms</span>',
+      '<span class="ok">DONE  48 passed (48), 0 failed · watching for changes...</span>',
+    ],
+    stream: [
+      '<span class="hl">INFO  hmr:</span> invalidated src/runtime/session.ts (11ms)',
+      '<span class="ok">PASS  tsc:</span> incremental re-check 0 errors (42ms)',
+      '<span class="ok">  ✓</span> integration/auth-refresh.spec.ts <span class="dim">(6 tests) 29ms</span>',
+      '<span class="hl">INFO  esbuild:</span> rebuilt dist/worker.mjs <span class="ok">48.2 kb</span> in 18ms',
+      '<span class="dim">INFO  cache:</span> 14/14 workspace targets hit local turbo cache',
+      '<span class="ok">PASS  lint:</span> eslint --cache 0 warnings (19ms)',
+    ],
+  },
+  k8s: {
+    header: 'kubectl logs -f deploy/api-gateway -n prod-cn',
+    seed: [
+      '<span class="dim">$ kubectl logs -f deploy/api-gateway -n prod-cn --tail=20</span>',
+      '<span class="ok">INFO</span>  pod/api-gateway-7d9f8c-xk2m9  ready=2/2  status=Running',
+      '<span class="hl">HTTP</span>  GET /v1/healthz 200 1.4ms trace=9f81c20a',
+      '<span class="hl">GRPC</span>  StreamMetrics 200 4.8ms peer=10.24.8.19:9090',
+      '<span class="ok">SYNC</span>  configmap/routing-rules reloaded generation=412',
+      '<span class="hl">POOL</span>  pg-primary connections active=12 idle=28 wait=0ms',
+    ],
+    stream: [
+      '<span class="hl">HTTP</span>  POST /v1/events/ingest 202 3.1ms batch=64',
+      '<span class="ok">PROBE</span> readiness check passed (0.9ms) cpu=14m mem=182Mi',
+      '<span class="hl">CACHE</span> redis-cluster hit_ratio=0.984 p99=0.7ms',
+      '<span class="dim">GC</span>    heap_live=94.2MB pause=0.41ms',
+      '<span class="ok">GRPC</span>  FetchCatalogSnapshot 200 2.6ms',
+    ],
+  },
+  git: {
+    header: 'git diff --stat origin/main..HEAD',
+    seed: [
+      '<span class="dim">$ git status -sb &amp;&amp; git diff --unified=2</span>',
+      '<span class="hl">## feat/stream-scheduler...origin/feat/stream-scheduler</span>',
+      '<span class="hl">diff --git a/src/runtime/scheduler.ts b/src/runtime/scheduler.ts</span>',
+      '<span class="dim">@@ -42,7 +42,9 @@ export class TaskScheduler {</span>',
+      '   private readonly queue = new PriorityQueue&lt;Job&gt;();',
+      '<span class="del">-  const timeoutMs = config.pollInterval ?? 5000;</span>',
+      '<span class="add">+  const timeoutMs = Math.max(250, config.pollInterval ?? 1500);</span>',
+      '<span class="add">+  this.metrics.recordTick(timeoutMs);</span>',
+      '   return this.flushPending();',
+    ],
+    stream: [
+      '<span class="dim">@@ -118,4 +120,6 @@ async function drainBatch() {</span>',
+      '<span class="add">+  if (signal.aborted) return { drained: 0 };</span>',
+      '<span class="hl">INFO  git-hooks:</span> pre-push typecheck verified (0 issues)',
+      '<span class="dim"> 4 files changed, 68 insertions(+), 14 deletions(-)</span>',
+      '<span class="add">+  logger.debug("scheduler backoff reset", { attempt: 0 });</span>',
+    ],
+  },
+};
 
-const app = new App({ name: 'Build Logs', version: '0.1.0' }, {});
+const app = new App({ name: 'Build Logs', version: '0.2.0' }, {});
 
 const state = {
   auth: { loggedIn: false, uname: '', mid: 0 } as AuthState,
@@ -131,10 +203,16 @@ const state = {
     volume: 0.35,
     muted: false,
     syncCloudHistory: true,
+    bossTheme: 'build',
   } as StealthSettings,
   tab: 'history' as TabKey,
   bossMode: false,
+  bossLines: [] as string[],
+  bossTimer: 0 as number,
+  bossStreamIdx: 0,
   useIframe: false,
+  rcmdItems: [] as VideoListItem[],
+  rcmdFreshIdx: 1,
   searchQuery: '',
   searchPage: 1,
   searchHasMore: false,
@@ -165,6 +243,7 @@ const state = {
   playQueue: [] as VideoListItem[],
   playQueueSource: 'history' as TabKey,
   current: null as ResolvedVideo | null,
+  currentLiked: false,
   subTracks: [] as SubtitleTrack[],
   subActiveLan: '',
   subCues: [] as SubtitleCue[],
@@ -172,6 +251,14 @@ const state = {
   subFollow: true,
   subLoading: false,
   subReqSeq: 0,
+  cmtAid: 0,
+  cmtMode: 3 as 2 | 3,
+  cmtNext: 0,
+  cmtIsEnd: false,
+  cmtTotal: 0,
+  cmtItems: [] as CommentItem[],
+  cmtLoading: false,
+  canSendMessage: false,
   statusText: 'idle · Esc panic',
   statusError: false,
   qrKey: '',
@@ -186,12 +273,14 @@ rootEl.innerHTML = `
   <div class="app-shell" id="shell">
     <div class="topbar" id="topbar">
       <div class="tabs">
+        <button class="tab-btn" data-tab="rcmd">REC</button>
         <button class="tab-btn" data-tab="search">SEARCH</button>
         <button class="tab-btn" data-tab="feed">FEED</button>
         <button class="tab-btn" data-tab="toview">QUEUE</button>
         <button class="tab-btn" data-tab="fav">SAVED</button>
         <button class="tab-btn" data-tab="channel">CHAN</button>
         <button class="tab-btn" data-tab="subs">SUBS</button>
+        <button class="tab-btn" data-tab="comments">CMTS</button>
         <button class="tab-btn active" data-tab="history">HIST</button>
       </div>
       <div class="top-actions">
@@ -248,6 +337,14 @@ rootEl.innerHTML = `
           </select>
         </label>
         <label class="cfg-item">
+          <span>boss-skin</span>
+          <select id="cfg-bosstheme">
+            <option value="build">Build Logs</option>
+            <option value="k8s">K8s Pod Logs</option>
+            <option value="git">Git Diff</option>
+          </select>
+        </label>
+        <label class="cfg-item">
           <span>auto-dim leave</span>
           <input id="cfg-autodim" type="checkbox" />
         </label>
@@ -301,6 +398,7 @@ rootEl.innerHTML = `
               <option value="1.5">1.5x</option>
               <option value="2">2.0x</option>
             </select>
+            <button id="btn-ai-sum" class="pill-btn hidden" title="Send subtitles to AI for quick summary">sum</button>
             <button id="btn-iframe" class="pill-btn" title="Toggle iframe fallback">iframe</button>
             <div class="vol-group">
               <button id="btn-mute" class="pill-btn" title="Mute / Unmute (M)">vol 35%</button>
@@ -311,8 +409,17 @@ rootEl.innerHTML = `
       </div>
       <div class="now-title-bar">
         <div id="now-title" class="now-title"></div>
-        <button id="btn-close-player" class="pill-btn close-player-btn" title="Close player &amp; clear resume">×</button>
+        <div class="title-actions">
+          <button id="btn-like" class="pill-btn title-act-btn hidden" title="Like video">like</button>
+          <button id="btn-toview" class="pill-btn title-act-btn hidden" title="Add to Watch Later">+q</button>
+          <button id="btn-close-player" class="pill-btn close-player-btn" title="Close player &amp; clear resume">×</button>
+        </div>
       </div>
+    </div>
+
+    <div id="rec-bar" class="subpanel-bar hidden">
+      <span style="color:var(--fg-2);flex:1;">homepage recommended feed</span>
+      <button id="btn-rec-refresh" class="pill-btn">refresh</button>
     </div>
 
     <div id="fav-bar" class="subpanel-bar hidden">
@@ -339,6 +446,13 @@ rootEl.innerHTML = `
       <button id="btn-sub-follow" class="pill-btn active">follow</button>
     </div>
 
+    <div id="cmts-bar" class="subpanel-bar hidden">
+      <button id="btn-cmt-hot" class="pill-btn active">hot</button>
+      <button id="btn-cmt-new" class="pill-btn">latest</button>
+      <span id="cmt-count" style="color:var(--fg-2);flex:1;">0 comments</span>
+      <button id="btn-cmt-reload" class="pill-btn">reload</button>
+    </div>
+
     <div id="hist-bar" class="subpanel-bar hidden">
       <button id="btn-hist-cloud" class="pill-btn active" title="Synced across Web &amp; App">cloud</button>
       <button id="btn-hist-local" class="pill-btn" title="Plugin local history only">local</button>
@@ -356,10 +470,15 @@ rootEl.innerHTML = `
 
   <div id="boss-overlay" class="boss-overlay hidden">
     <div class="boss-header">
-      <span>Build Logs · workspace-watcher (pid 18492)</span>
-      <button id="btn-boss-exit" class="pill-btn">resume</button>
+      <span id="boss-title">Build Logs · workspace-watcher (pid 18492)</span>
+      <div class="boss-skins">
+        <button class="pill-btn boss-skin-btn" data-skin="build" title="Key 1">1:build</button>
+        <button class="pill-btn boss-skin-btn" data-skin="k8s" title="Key 2">2:k8s</button>
+        <button class="pill-btn boss-skin-btn" data-skin="git" title="Key 3">3:git</button>
+        <button id="btn-boss-exit" class="pill-btn">resume</button>
+      </div>
     </div>
-    <div id="boss-body" class="boss-body">${BOSS_LOG_HTML}</div>
+    <div id="boss-body" class="boss-body"></div>
   </div>
 `;
 
@@ -388,6 +507,7 @@ const el = {
   cfgSubSize: document.getElementById('cfg-subsize') as HTMLInputElement,
   cfgSubMode: document.getElementById('cfg-submode') as HTMLSelectElement,
   cfgQuality: document.getElementById('cfg-quality') as HTMLSelectElement,
+  cfgBossTheme: document.getElementById('cfg-bosstheme') as HTMLSelectElement,
   cfgAutodim: document.getElementById('cfg-autodim') as HTMLInputElement,
   cfgAutonext: document.getElementById('cfg-autonext') as HTMLInputElement,
   cfgSyncCloud: document.getElementById('cfg-synccloud') as HTMLInputElement,
@@ -418,11 +538,16 @@ const el = {
   btnAutonext: document.getElementById('btn-autonext') as HTMLButtonElement,
   btnNext: document.getElementById('btn-next') as HTMLButtonElement,
   rateSelect: document.getElementById('rate-select') as HTMLSelectElement,
+  btnAiSum: document.getElementById('btn-ai-sum') as HTMLButtonElement,
   btnIframe: document.getElementById('btn-iframe') as HTMLButtonElement,
   btnMute: document.getElementById('btn-mute') as HTMLButtonElement,
   volSlider: document.getElementById('vol-slider') as HTMLInputElement,
   nowTitle: document.getElementById('now-title')!,
+  btnLike: document.getElementById('btn-like') as HTMLButtonElement,
+  btnToview: document.getElementById('btn-toview') as HTMLButtonElement,
   btnClosePlayer: document.getElementById('btn-close-player') as HTMLButtonElement,
+  recBar: document.getElementById('rec-bar')!,
+  btnRecRefresh: document.getElementById('btn-rec-refresh') as HTMLButtonElement,
   favBar: document.getElementById('fav-bar')!,
   favSelect: document.getElementById('fav-select') as HTMLSelectElement,
   btnFavReload: document.getElementById('btn-fav-reload') as HTMLButtonElement,
@@ -435,6 +560,11 @@ const el = {
   subTrackSelect: document.getElementById('sub-track-select') as HTMLSelectElement,
   subCount: document.getElementById('sub-count')!,
   btnSubFollow: document.getElementById('btn-sub-follow') as HTMLButtonElement,
+  cmtsBar: document.getElementById('cmts-bar')!,
+  btnCmtHot: document.getElementById('btn-cmt-hot') as HTMLButtonElement,
+  btnCmtNew: document.getElementById('btn-cmt-new') as HTMLButtonElement,
+  cmtCount: document.getElementById('cmt-count')!,
+  btnCmtReload: document.getElementById('btn-cmt-reload') as HTMLButtonElement,
   histBar: document.getElementById('hist-bar')!,
   btnHistCloud: document.getElementById('btn-hist-cloud') as HTMLButtonElement,
   btnHistLocal: document.getElementById('btn-hist-local') as HTMLButtonElement,
@@ -444,6 +574,9 @@ const el = {
   statusText: document.getElementById('status-text')!,
   logList: document.getElementById('log-list')!,
   bossOverlay: document.getElementById('boss-overlay')!,
+  bossTitle: document.getElementById('boss-title')!,
+  bossBody: document.getElementById('boss-body')!,
+  bossSkinBtns: Array.from(document.querySelectorAll<HTMLButtonElement>('.boss-skin-btn')),
   btnBossExit: document.getElementById('btn-boss-exit') as HTMLButtonElement,
 };
 
@@ -454,6 +587,18 @@ function fmtTime(sec: number): string {
   const rem = s % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${pad(m)}:${pad(rem)}`;
+}
+
+function fmtCount(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+function nowTimestamp(): string {
+  const d = new Date();
+  const p = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
 function escapeHtml(str: string): string {
@@ -535,6 +680,7 @@ function applyStealthStyles() {
   el.cfgSubSize.value = String(s.subtitleFontSize);
   el.cfgSubMode.value = s.subtitleMode;
   el.cfgQuality.value = String(s.preferQuality);
+  el.cfgBossTheme.value = s.bossTheme;
   el.cfgAutodim.checked = s.autoHideOnLeave;
   el.cfgAutonext.checked = s.autoNext;
   el.cfgSyncCloud.checked = s.syncCloudHistory;
@@ -559,6 +705,15 @@ function renderAuth() {
     el.btnAuth.classList.remove('active');
     el.btnLogout.classList.add('hidden');
   }
+  updateTitleActions();
+}
+
+function updateTitleActions() {
+  const show = state.auth.loggedIn && Boolean(state.current);
+  el.btnLike.classList.toggle('hidden', !show);
+  el.btnToview.classList.toggle('hidden', !show);
+  el.btnLike.classList.toggle('active', state.currentLiked);
+  el.btnLike.textContent = state.currentLiked ? 'liked' : 'like';
 }
 
 function renderAudioTicker() {
@@ -692,11 +847,70 @@ async function fetchSubtitlesForCurrent(lan = '') {
   }
 }
 
+async function loadComments(append = false) {
+  if (!state.current) return;
+  const aid = state.current.info.aid;
+  if (!append) {
+    state.cmtAid = aid;
+    state.cmtNext = 0;
+    state.cmtItems = [];
+    state.cmtIsEnd = false;
+  }
+  state.cmtLoading = true;
+  if (state.tab === 'comments') renderList();
+  try {
+    setStatus('fetching comments...');
+    const res = await callServer<{
+      items: CommentItem[];
+      next: number;
+      isEnd: boolean;
+      total: number;
+    }>('app_get_comments', {
+      aid,
+      mode: state.cmtMode,
+      next: append ? state.cmtNext : 0,
+    });
+    if (state.current?.info.aid !== aid) return;
+    state.cmtLoading = false;
+    state.cmtItems = append ? [...state.cmtItems, ...(res.items || [])] : res.items || [];
+    state.cmtNext = Number(res.next || 0);
+    state.cmtIsEnd = Boolean(res.isEnd);
+    state.cmtTotal = Number(res.total || state.cmtItems.length);
+    if (state.tab === 'comments') renderList();
+    setStatus(`comments: ${state.cmtItems.length}/${state.cmtTotal}`);
+  } catch (err: any) {
+    state.cmtLoading = false;
+    if (state.tab === 'comments') renderList();
+    setStatus(err?.message || 'comments failed', true);
+  }
+}
+
+async function loadRecommended(append = false) {
+  try {
+    setStatus('fetching recommended feed...');
+    const res = await callServer<{ items: VideoListItem[]; freshIdx: number }>('app_get_rcmd', {
+      freshIdx: state.rcmdFreshIdx,
+    });
+    const nextItems = res.items || [];
+    state.rcmdItems = append ? [...state.rcmdItems, ...nextItems] : nextItems;
+    state.rcmdFreshIdx++;
+    if (state.playQueueSource === 'rcmd') {
+      state.playQueue = [...state.rcmdItems];
+    }
+    renderList();
+    setStatus(`recommended: ${state.rcmdItems.length} entries`);
+  } catch (err: any) {
+    setStatus(err?.message || 'recommended feed failed', true);
+  }
+}
+
 function renderList() {
   el.tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+  el.recBar.classList.toggle('hidden', state.tab !== 'rcmd');
   el.favBar.classList.toggle('hidden', state.tab !== 'fav');
   el.chanBar.classList.toggle('hidden', state.tab !== 'channel');
   el.subsBar.classList.toggle('hidden', state.tab !== 'subs');
+  el.cmtsBar.classList.toggle('hidden', state.tab !== 'comments');
   el.histBar.classList.toggle('hidden', state.tab !== 'history');
 
   if (state.tab === 'history') {
@@ -718,6 +932,60 @@ function renderList() {
         ? `uid:${state.chanMid}`
         : 'chan: -';
     el.chanOrder.value = state.chanOrder;
+  }
+
+  if (state.tab === 'comments') {
+    el.btnCmtHot.classList.toggle('active', state.cmtMode === 3);
+    el.btnCmtNew.classList.toggle('active', state.cmtMode === 2);
+    el.cmtCount.textContent = state.cmtLoading ? 'loading...' : `${state.cmtTotal} total`;
+
+    if (!state.current) {
+      el.logList.innerHTML = `<div class="empty-state">play a video first to read monochrome comments.</div>`;
+      return;
+    }
+    if (state.cmtLoading && state.cmtItems.length === 0) {
+      el.logList.innerHTML = `<div class="empty-state">fetching comments...</div>`;
+      return;
+    }
+    if (state.cmtItems.length === 0) {
+      el.logList.innerHTML = `<div class="empty-state">no comments available.</div>`;
+      return;
+    }
+
+    const cmtsHtml = state.cmtItems
+      .map((c) => {
+        const subsHtml =
+          c.replies.length > 0
+            ? `<div class="cmt-subs">${c.replies
+                .map(
+                  (sub) =>
+                    `<div class="cmt-sub"><span class="cmt-sub-user">${escapeHtml(
+                      sub.uname,
+                    )}:</span>${escapeHtml(sub.message)}</div>`,
+                )
+                .join('')}</div>`
+            : '';
+        return `
+          <div class="cmt-card">
+            <div class="cmt-header">
+              <span class="cmt-like">+${fmtCount(c.like)}</span>
+              <span class="cmt-author ${c.mid > 0 ? 'clickable' : ''}" data-mid="${c.mid}">${escapeHtml(
+          c.uname,
+        )}</span>
+              <span>${escapeHtml(c.timeDesc)}</span>
+            </div>
+            <div class="cmt-msg">${escapeHtml(c.message)}</div>
+            ${subsHtml}
+          </div>
+        `;
+      })
+      .join('');
+    const footerHtml =
+      !state.cmtIsEnd && state.cmtNext > 0
+        ? `<div class="list-footer"><button id="btn-load-more">load more comments...</button></div>`
+        : '';
+    el.logList.innerHTML = cmtsHtml + footerHtml;
+    return;
   }
 
   if (state.tab === 'subs') {
@@ -769,7 +1037,11 @@ function renderList() {
   let hasMore = false;
   let emptyMsg = 'no log entries.';
 
-  if (state.tab === 'search') {
+  if (state.tab === 'rcmd') {
+    items = state.rcmdItems;
+    hasMore = items.length > 0;
+    emptyMsg = 'click refresh to fetch homepage recommended videos.';
+  } else if (state.tab === 'search') {
     items = state.searchItems;
     hasMore = state.searchHasMore;
     emptyMsg = 'enter keyword, BV/av/URL, or space.bilibili.com/UID above and press Enter.';
@@ -846,6 +1118,8 @@ function renderList() {
 
 function getItemsForTab(tab: TabKey): VideoListItem[] {
   switch (tab) {
+    case 'rcmd':
+      return state.rcmdItems;
     case 'search':
       return state.searchItems;
     case 'feed':
@@ -892,7 +1166,13 @@ function updatePlayButtonLabel() {
 
 function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
   state.current = resolved;
+  state.currentLiked = Boolean(resolved.liked);
   state.historyItems = resolved.history || state.historyItems;
+  state.cmtAid = 0;
+  state.cmtItems = [];
+  state.cmtNext = 0;
+  state.cmtTotal = 0;
+  el.btnToview.textContent = '+q';
   el.playerSection.classList.remove('hidden');
 
   const { info, play, cid, resumeTime } = resolved;
@@ -922,7 +1202,9 @@ function applyResolvedVideo(resolved: ResolvedVideo, autoPlay = true) {
 
   stopMediaPlayback(true);
   applyStealthStyles();
+  updateTitleActions();
   fetchSubtitlesForCurrent();
+  if (state.tab === 'comments') loadComments(false);
 
   if (state.useIframe) {
     el.iframe.src = play.iframeUrl;
@@ -987,7 +1269,7 @@ async function resumeLastPlayback(last: { bvid: string; cid?: number; progress?:
 }
 
 async function playVideo(bvid: string, cid?: number, sourceTab?: TabKey, startTime?: number) {
-  if (sourceTab && sourceTab !== 'subs') {
+  if (sourceTab && sourceTab !== 'subs' && sourceTab !== 'comments') {
     state.playQueueSource = sourceTab;
     state.playQueue = [...getItemsForTab(sourceTab)];
   }
@@ -1134,6 +1416,46 @@ async function saveProgress(force = false) {
   }
 }
 
+function renderBossBody() {
+  const linesHtml = state.bossLines.join('\n');
+  el.bossBody.innerHTML = `${linesHtml}\n<span class="boss-cursor">_</span>`;
+  el.bossBody.scrollTop = el.bossBody.scrollHeight;
+}
+
+function initBossSkin(theme: BossTheme) {
+  const skin = BOSS_SKINS[theme] || BOSS_SKINS.build;
+  el.bossTitle.textContent = skin.header;
+  el.bossSkinBtns.forEach((b) => b.classList.toggle('active', b.dataset.skin === theme));
+  const ts = nowTimestamp();
+  state.bossLines = skin.seed.map((line) =>
+    line.startsWith('<span class="dim">$') || line.startsWith('  ')
+      ? line
+      : `<span class="dim">[${ts}]</span> ${line}`,
+  );
+  state.bossStreamIdx = 0;
+  renderBossBody();
+}
+
+function startBossTicker() {
+  stopBossTicker();
+  state.bossTimer = window.setInterval(() => {
+    if (!state.bossMode) return;
+    const skin = BOSS_SKINS[state.settings.bossTheme] || BOSS_SKINS.build;
+    const raw = skin.stream[state.bossStreamIdx % skin.stream.length];
+    state.bossStreamIdx++;
+    state.bossLines.push(`<span class="dim">[${nowTimestamp()}]</span> ${raw}`);
+    if (state.bossLines.length > 80) state.bossLines.shift();
+    renderBossBody();
+  }, 2200);
+}
+
+function stopBossTicker() {
+  if (state.bossTimer) {
+    clearInterval(state.bossTimer);
+    state.bossTimer = 0;
+  }
+}
+
 function toggleBossMode(force?: boolean) {
   const next = typeof force === 'boolean' ? force : !state.bossMode;
   state.bossMode = next;
@@ -1149,13 +1471,63 @@ function toggleBossMode(force?: boolean) {
     }
     updatePlayButtonLabel();
     saveProgress(true);
+    initBossSkin(state.settings.bossTheme);
     el.bossOverlay.classList.remove('hidden');
+    startBossTicker();
   } else {
+    stopBossTicker();
     el.bossOverlay.classList.add('hidden');
     applyVolumeToMedia();
     if (state.useIframe && state.current) {
       el.iframe.src = state.current.play.iframeUrl;
     }
+  }
+}
+
+async function sendAiSummary() {
+  if (!state.current || !state.canSendMessage) return;
+  const { info } = state.current;
+  let bodyText = '';
+  if (state.subCues.length > 0) {
+    const lines = state.subCues.map((c) => `[${fmtTime(c.from)}] ${c.content}`);
+    const joined = lines.join('\n');
+    if (joined.length <= 10000) {
+      bodyText = joined;
+    } else {
+      const step = Math.ceil(lines.length / 180);
+      const sampled = lines.filter((_, i) => i % step === 0).join('\n');
+      bodyText = sampled.slice(0, 10000);
+    }
+  } else {
+    bodyText = info.desc || '(该视频暂无官方字幕，仅提供标题与简介)';
+  }
+
+  const prompt = `请帮我快速总结这个 B 站视频的核心要点${
+    state.subCues.length > 0 ? '，并列出带时间戳的重点章节' : ''
+  }（用简洁中文 Markdown 输出）：
+
+标题：${info.title}
+UP主：${info.owner} (${info.bvid}，时长 ${info.durationText})
+
+${state.subCues.length > 0 ? '字幕内容：' : '简介：'}
+${bodyText}`;
+
+  try {
+    el.btnAiSum.disabled = true;
+    setStatus('sending transcript to AI...');
+    const res = await app.sendMessage({
+      role: 'user',
+      content: [{ type: 'text', text: prompt }],
+    });
+    if (res?.isError) {
+      setStatus('host rejected AI summary message', true);
+    } else {
+      setStatus('summary request sent to chat');
+    }
+  } catch (err: any) {
+    setStatus(err?.message || 'AI summary failed', true);
+  } finally {
+    el.btnAiSum.disabled = false;
   }
 }
 
@@ -1201,6 +1573,14 @@ async function loadTab(tab: TabKey, forceReload = false) {
   state.tab = tab;
   renderList();
 
+  if (tab === 'rcmd') {
+    if (forceReload || state.rcmdItems.length === 0) {
+      await loadRecommended(false);
+    } else {
+      setStatus(`recommended: ${state.rcmdItems.length} entries`);
+    }
+    return;
+  }
   if (tab === 'history') {
     if (state.auth.loggedIn && state.histMode === 'cloud') {
       if (forceReload || state.cloudHistItems.length === 0) {
@@ -1219,6 +1599,14 @@ async function loadTab(tab: TabKey, forceReload = false) {
   }
   if (tab === 'subs') {
     setStatus(state.current ? `subtitles: ${state.subCues.length} cues` : 'no active video');
+    return;
+  }
+  if (tab === 'comments') {
+    if (state.current && (forceReload || state.cmtAid !== state.current.info.aid)) {
+      await loadComments(false);
+    } else {
+      setStatus(state.current ? `comments: ${state.cmtItems.length}` : 'no active video');
+    }
     return;
   }
   if (tab === 'channel') {
@@ -1477,6 +1865,13 @@ el.btnAudio.addEventListener('click', () => {
 
 el.btnBoss.addEventListener('click', () => toggleBossMode(true));
 el.btnBossExit.addEventListener('click', () => toggleBossMode(false));
+el.bossSkinBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const skin = btn.dataset.skin as BossTheme;
+    persistSettings({ bossTheme: skin });
+    initBossSkin(skin);
+  });
+});
 el.topbar.addEventListener('dblclick', (e) => {
   if ((e.target as HTMLElement).tagName === 'BUTTON') return;
   toggleBossMode();
@@ -1501,6 +1896,9 @@ el.cfgSubSize.addEventListener('input', () =>
 el.cfgSubMode.addEventListener('change', () =>
   persistSettings({ subtitleMode: el.cfgSubMode.value as SubtitleMode }),
 );
+el.cfgBossTheme.addEventListener('change', () =>
+  persistSettings({ bossTheme: el.cfgBossTheme.value as BossTheme }),
+);
 el.cfgQuality.addEventListener('change', async () => {
   const qn = Number(el.cfgQuality.value);
   await persistSettings({ preferQuality: qn });
@@ -1520,7 +1918,19 @@ el.cfgSyncCloud.addEventListener('change', () => {
   if (state.tab === 'history') renderList();
 });
 
-// History bar controls
+// Tab subbars
+el.btnRecRefresh.addEventListener('click', () => loadRecommended(false));
+
+el.btnCmtHot.addEventListener('click', () => {
+  state.cmtMode = 3;
+  loadComments(false);
+});
+el.btnCmtNew.addEventListener('click', () => {
+  state.cmtMode = 2;
+  loadComments(false);
+});
+el.btnCmtReload.addEventListener('click', () => loadComments(false));
+
 el.btnHistCloud.addEventListener('click', async () => {
   if (!state.auth.loggedIn) return;
   state.histMode = 'cloud';
@@ -1546,17 +1956,39 @@ el.btnPlay.addEventListener('click', () => {
 el.btnAutonext.addEventListener('click', () =>
   persistSettings({ autoNext: !state.settings.autoNext }),
 );
+el.btnNext.addEventListener('click', () => playNextInQueue());
+el.btnMute.addEventListener('click', () => persistSettings({ muted: !state.settings.muted }));
+el.volSlider.addEventListener('input', () => setVolume(Number(el.volSlider.value), true));
+el.btnAiSum.addEventListener('click', sendAiSummary);
 
-el.btnNext.addEventListener('click', () => {
-  playNextInQueue();
+el.btnLike.addEventListener('click', async () => {
+  if (!state.current) return;
+  try {
+    const nextLike = !state.currentLiked;
+    const res = await callServer<{ liked: boolean }>('app_like_video', {
+      aid: state.current.info.aid,
+      like: nextLike,
+    });
+    state.currentLiked = Boolean(res.liked);
+    updateTitleActions();
+    setStatus(state.currentLiked ? 'liked video' : 'unliked video');
+  } catch (err: any) {
+    setStatus(err?.message || 'like failed', true);
+  }
 });
 
-el.btnMute.addEventListener('click', () => {
-  persistSettings({ muted: !state.settings.muted });
-});
-
-el.volSlider.addEventListener('input', () => {
-  setVolume(Number(el.volSlider.value), true);
+el.btnToview.addEventListener('click', async () => {
+  if (!state.current) return;
+  try {
+    await callServer('app_add_toview', { bvid: state.current.info.bvid });
+    el.btnToview.textContent = '+q ✓';
+    setStatus('added to watch later');
+    window.setTimeout(() => {
+      el.btnToview.textContent = '+q';
+    }, 2000);
+  } catch (err: any) {
+    setStatus(err?.message || 'add queue failed', true);
+  }
 });
 
 el.video.addEventListener('play', () => {
@@ -1660,6 +2092,28 @@ el.nowTitle.addEventListener('click', (e) => {
   if (mid > 0) loadChannel(mid, { page: 1, append: false, switchTab: true });
 });
 
+el.btnClosePlayer.addEventListener('click', async () => {
+  await saveProgress(true);
+  stopMediaPlayback(true);
+  state.current = null;
+  state.currentLiked = false;
+  state.subCues = [];
+  state.subTracks = [];
+  state.subActiveIdx = -1;
+  state.cmtAid = 0;
+  state.cmtItems = [];
+  el.playerSection.classList.add('hidden');
+  updateTitleActions();
+  renderActiveSubtitle();
+  renderList();
+  try {
+    await callServer('app_clear_playback');
+  } catch {
+    // non-fatal
+  }
+  setStatus('player closed');
+});
+
 el.favSelect.addEventListener('change', async () => {
   state.selectedFavId = Number(el.favSelect.value);
   state.favItems = [];
@@ -1701,7 +2155,9 @@ el.logList.addEventListener('click', async (e) => {
   const target = e.target as HTMLElement;
 
   if (target.id === 'btn-load-more') {
-    if (state.tab === 'search') {
+    if (state.tab === 'rcmd') {
+      await loadRecommended(true);
+    } else if (state.tab === 'search') {
       await runSearch(state.searchQuery, state.searchPage + 1);
     } else if (state.tab === 'feed' && state.feedOffset) {
       const res = await callServer<{ items: VideoListItem[]; nextOffset: string; hasMore: boolean }>(
@@ -1726,6 +2182,8 @@ el.logList.addEventListener('click', async (e) => {
       await loadChannel(state.chanMid, { page: state.chanPage + 1, append: true, switchTab: true });
     } else if (state.tab === 'history' && state.histMode === 'cloud' && state.auth.loggedIn) {
       await loadCloudHistory(true);
+    } else if (state.tab === 'comments') {
+      await loadComments(true);
     }
     return;
   }
@@ -1742,7 +2200,7 @@ el.logList.addEventListener('click', async (e) => {
     return;
   }
 
-  const ownerSpan = target.closest<HTMLElement>('.log-owner.clickable');
+  const ownerSpan = target.closest<HTMLElement>('.log-owner.clickable, .cmt-author.clickable');
   if (ownerSpan) {
     const mid = Number(ownerSpan.dataset.mid || 0);
     if (mid > 0) {
@@ -1762,24 +2220,6 @@ el.logList.addEventListener('click', async (e) => {
     const startTime = state.tab === 'history' && prog > 5 ? prog : undefined;
     await playVideo(bvid, cid, state.tab, startTime);
   }
-});
-
-el.btnClosePlayer.addEventListener('click', async () => {
-  await saveProgress(true);
-  stopMediaPlayback(true);
-  state.current = null;
-  state.subCues = [];
-  state.subTracks = [];
-  state.subActiveIdx = -1;
-  el.playerSection.classList.add('hidden');
-  renderActiveSubtitle();
-  renderList();
-  try {
-    await callServer('app_clear_playback');
-  } catch {
-    // non-fatal
-  }
-  setStatus('player closed');
 });
 
 // Auto-dim on mouse leave & flush progress on conversation switch
@@ -1819,7 +2259,15 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (state.bossMode) return;
+  if (state.bossMode) {
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      const map: Record<string, BossTheme> = { '1': 'build', '2': 'k8s', '3': 'git' };
+      const skin = map[e.key];
+      persistSettings({ bossTheme: skin });
+      initBossSkin(skin);
+    }
+    return;
+  }
 
   if (e.code === 'Space') {
     e.preventDefault();
@@ -1882,6 +2330,10 @@ async function init() {
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+
+  const caps = app.getHostCapabilities();
+  state.canSendMessage = Boolean((caps as any)?.message);
+  el.btnAiSum.classList.toggle('hidden', !state.canSendMessage);
 
   if (!gotInitialResult) {
     try {
